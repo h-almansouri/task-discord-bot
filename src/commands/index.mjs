@@ -1,3 +1,4 @@
+import { ApplicationIntegrationType, InteractionContextType } from 'discord.js';
 import { basicCommands } from './basic.mjs';
 import { storageCommands, handleComponent as storageComponent, PREFIX as STORAGE_PREFIX } from './storage.mjs';
 import {
@@ -7,12 +8,23 @@ import {
 import { configCommands } from './config.mjs';
 
 export function buildCommands(rulebook) {
-  return [
+  const commands = [
     ...basicCommands(),
     ...storageCommands(),
     ...travelerCommands(rulebook),
     ...configCommands(rulebook),
   ];
+
+  // Commands are registered globally, and a global command with nothing said
+  // about where it runs is also offered in DMs with the bot and to anyone who
+  // installs the app on their own account — places with no server behind them,
+  // where /setup and /refresh have nothing to act on. Pinning it here rather
+  // than per command means a new one can't forget.
+  for (const { data } of commands) {
+    data.setContexts(InteractionContextType.Guild);
+    data.setIntegrationTypes(ApplicationIntegrationType.GuildInstall);
+  }
+  return commands;
 }
 
 /** Message components and modals, routed by the prefix in their custom id. */

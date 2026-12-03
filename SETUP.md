@@ -53,17 +53,9 @@ https://discord.com/api/oauth2/authorize?client_id=YOUR_CLIENT_ID&permissions=84
 `84992` is exactly the four permissions above. It deliberately does **not** include
 Administrator, and you should not grant it.
 
-## 4. Get your server id
-
-Slash commands registered to one server appear instantly; global ones can take up to an
-hour. During testing you want the former.
-
-1. Discord **Settings → Advanced → Developer Mode**, on.
-2. Right-click your server in the sidebar → **Copy Server ID**. That's `DISCORD_GUILD_ID`.
-
 ---
 
-## 5. Run it
+## 4. Run it
 
 > **On Windows PowerShell**, `npm install` may fail with *"npm.ps1 cannot be loaded
 > because running scripts is disabled on this system"*. That is PowerShell's execution
@@ -81,12 +73,11 @@ hour. During testing you want the former.
 npm install
 ```
 
-Copy `.env.example` to `.env` and fill in the three values:
+Copy `.env.example` to `.env` and fill in the two values:
 
 ```
 DISCORD_TOKEN=your-token-here
 DISCORD_CLIENT_ID=your-application-id
-DISCORD_GUILD_ID=your-server-id
 ```
 
 Generate the rulebook — the list of every task each traveler can give. This reads a
@@ -96,7 +87,8 @@ community relay once and writes `data/rulebook.json`:
 npm run rulebook
 ```
 
-Register the slash commands with Discord:
+Register the slash commands with Discord. This covers every server the bot is in and any
+it joins later, so it only needs running again when a command's shape changes:
 
 ```bash
 npm run commands
@@ -127,7 +119,7 @@ serving 1 guild(s): Your Server
 
 ---
 
-## 6. Using it
+## 5. Using it
 
 **The three-step setup**, in order:
 
@@ -228,8 +220,8 @@ posts but notifies nobody. The command warns you if that's the case.
 
 | Symptom | Cause |
 |---|---|
-| Commands don't appear | `applications.commands` scope was missing at invite time. Re-invite with the URL above; you do not need to kick the bot first. |
-| `Missing Access` from `npm run commands` | `DISCORD_GUILD_ID` is a server the bot isn't in, or was invited without `applications.commands`. |
+| Commands don't appear | Run `npm run commands`, then restart Discord (Ctrl+R). It registers for every server at once, so a server added later needs nothing extra. Still missing in one server? Re-invite with the URL above; you do not need to kick the bot first. |
+| Every command is listed twice | That server still holds its own copy from an older, single-server registration. `npm run commands` removes those. |
 | `Unauthorized` / 401 | `DISCORD_TOKEN` is wrong or was reset. Copy it again from the Bot tab. |
 | `No rulebook at …` | run `npm run rulebook` first. |
 | `all relays failed` | both community relays were unreachable. They do have brief outages — wait a few minutes and retry. Nothing is wrong with your setup. |
@@ -260,9 +252,9 @@ thresholds — reset each time you push.
 2. On Render, **New → Blueprint**, point it at the repository. It picks up
    [`render.yaml`](render.yaml), which already declares the worker, the disk at `/data`,
    and `CONFIG_DIR=/data/config`.
-3. Render will prompt for the three values marked `sync: false`. Enter
-   `DISCORD_TOKEN`, `DISCORD_CLIENT_ID` and `DISCORD_GUILD_ID` **in the dashboard** —
-   never in `render.yaml`, which is committed.
+3. Render will prompt for the two values marked `sync: false`. Enter
+   `DISCORD_TOKEN` and `DISCORD_CLIENT_ID` **in the dashboard** — never in
+   `render.yaml`, which is committed.
 4. Deploy. The logs should show:
    ```
    rulebook loaded: 321 tasks, 6 travelers …
@@ -273,8 +265,8 @@ thresholds — reset each time you push.
    ```bash
    node scripts/register-commands.mjs
    ```
-   This only talks to Discord's API, so it doesn't need to run on the server. Re-run it
-   whenever a command's shape changes.
+   This only talks to Discord's API, so it doesn't need to run on the server. It covers
+   every server at once; re-run it whenever a command's shape changes.
 
 ### Worth knowing
 
@@ -285,8 +277,9 @@ thresholds — reset each time you push.
   a game patch, run `npm run rulebook` locally, commit the result, and let it deploy.
 - **A disk means no zero-downtime deploys** — Render stops the old instance before starting
   the new one. For this bot a few seconds' gap is invisible; the tracker just redraws.
-- **Prefer global commands in production.** Leave `DISCORD_GUILD_ID` blank and the commands
-  work in every server the bot joins, at the cost of up to an hour to propagate.
+- **Adding the bot to another server needs no extra step.** Commands are registered for
+  every server at once, so they are there when it joins, and each server keeps its own
+  settings.
 
 ### If you'd rather not pay
 

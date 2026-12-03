@@ -27,7 +27,7 @@ Feature-complete: everything below works end to end. Hosting is the open questio
 ```bash
 npm install
 npm run rulebook     # fetch game data -> data/rulebook.json
-npm run commands     # register slash commands with Discord
+npm run commands     # register slash commands, for every server at once
 npm start            # run the bot
 npm test             # data layer only, no Discord needed
 ```

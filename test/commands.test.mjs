@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ApplicationIntegrationType, InteractionContextType } from 'discord.js';
 import { loadRulebook, findTraveler, groupByTag } from '../src/rulebook/load.mjs';
 import { buildCommands } from '../src/commands/index.mjs';
 
@@ -58,6 +59,19 @@ test('every command passes discord.js validation', () => {
     assert.match(json.name, /^[\w-]{1,32}$/);
     assert.ok(json.description.length > 0 && json.description.length <= 100);
     assert.equal(typeof c.run, 'function');
+  }
+});
+
+test('every command is usable in servers only', () => {
+  // Registration is global, where the defaults would also offer commands in DMs
+  // and to user installs. /setup and /refresh assume a guild and do not check.
+  for (const c of buildCommands(rulebook)) {
+    const json = c.data.toJSON();
+    assert.deepEqual(json.contexts, [InteractionContextType.Guild], `/${json.name} can run outside a server`);
+    assert.deepEqual(
+      json.integration_types, [ApplicationIntegrationType.GuildInstall],
+      `/${json.name} can be installed to a user account`,
+    );
   }
 });
 
