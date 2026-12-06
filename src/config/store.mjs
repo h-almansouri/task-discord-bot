@@ -153,26 +153,6 @@ export function findStorage(config, source) {
   );
 }
 
-// --- thresholds ------------------------------------------------------------
-
-/**
- * Drop every per-material number, so each material falls back to the next rule
- * down — a tier band, a turn-in count, or the varying-quantity default.
- *
- * What was removed is reported as `cleared` rather than discarded: these are
- * numbers someone typed in one at a time, and the caller echoes them back so a
- * reset that turns out to be a mistake can still be undone by hand.
- *
- * Only `absolute` is touched. Bands, turn-in counts and the varying-quantity
- * defaults are rules rather than per-material numbers, and stay as they are.
- */
-export function clearManualThresholds(config) {
-  return {
-    config: { ...config, absolute: {} },
-    cleared: Object.entries(config.absolute ?? {}).map(([key, amount]) => ({ key, amount })),
-  };
-}
-
 // --- channel moves ---------------------------------------------------------
 //
 // Moving a channel strands the message being edited in place, and a stranded
@@ -215,5 +195,29 @@ export function setTravelerChannel(config, name, channelId) {
       travelers: { ...config.travelers, [name]: { ...t, channelId, messageId: null } },
     },
     orphans,
+  };
+}
+
+/**
+ * Hand a traveler back to the guild default channel.
+ *
+ * The reverse of setTravelerChannel, and it follows the same rule: a message
+ * that is already sitting where the traveler will now post is kept, and one
+ * that is not is reported as an orphan for the caller to delete.
+ */
+export function clearTravelerChannel(config, name) {
+  const t = config.travelers?.[name];
+  if (!t?.channelId) return { config: { ...config }, orphans: [] };
+
+  const { channelId: own, ...rest } = t;
+  if (own === config.channelId) {
+    return { config: { ...config, travelers: { ...config.travelers, [name]: rest } }, orphans: [] };
+  }
+  return {
+    config: {
+      ...config,
+      travelers: { ...config.travelers, [name]: { ...rest, messageId: null } },
+    },
+    orphans: t.messageId ? [{ channelId: own, messageId: t.messageId }] : [],
   };
 }

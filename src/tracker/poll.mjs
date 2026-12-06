@@ -10,6 +10,7 @@
 import { fetchTrackedStock } from '../stock/fetch.mjs';
 import { computeShortfalls } from './shortfall.mjs';
 import { renderTraveler, renderEmpty, travelerHash } from './render.mjs';
+import { PermissionFlagsBits } from 'discord.js';
 import { loadGuildConfig, updateGuildConfig, listGuildConfigs } from '../config/store.mjs';
 
 export const DEFAULT_INTERVAL_MS = 20_000;
@@ -26,6 +27,45 @@ export function invalidate(guildId, travelerName = null) {
   for (const key of [...lastHash.keys()]) {
     if (key.startsWith(`${guildId}:`)) lastHash.delete(key);
   }
+}
+
+/**
+ * What the bot still lacks before it can post a tracker in a channel, as the
+ * names Discord shows for those permissions. Empty means it can.
+ */
+export function missingPostPermissions(channel, me) {
+  const perms = channel.permissionsFor(me);
+  return [
+    [PermissionFlagsBits.ViewChannel, 'View Channel'],
+    [PermissionFlagsBits.SendMessages, 'Send Messages'],
+    [PermissionFlagsBits.EmbedLinks, 'Embed Links'],
+  ].filter(([flag]) => !perms?.has(flag)).map(([, name]) => name);
+}
+
+/**
+ * Apply a channel change and delete the messages it strands.
+ *
+ * `change` is one of the store's channel helpers, which return the new config
+ * alongside the `orphans` left behind. A stranded tracker keeps its last
+ * numbers forever, which reads as the bot showing wrong data rather than as a
+ * leftover — so a move always tidies up after itself. Shared by `/setup
+ * channel` and the settings panel so neither can forget.
+ */
+export async function applyChannelChange(client, guildId, change) {
+  let orphans = [];
+  const config = await updateGuildConfig(guildId, (c) => {
+    const moved = change(c);
+    orphans = moved.orphans;
+    return moved.config;
+  });
+  for (const o of orphans) {
+    const channel = await client.channels.fetch(o.channelId).catch(() => null);
+    if (channel?.isTextBased?.()) {
+      await channel.messages.fetch(o.messageId).then((m) => m.delete()).catch(() => {});
+    }
+  }
+  invalidate(guildId);
+  return config;
 }
 
 /** Where a traveler's message belongs: its own channel, else the guild default. */

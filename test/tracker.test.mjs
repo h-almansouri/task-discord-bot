@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig, clearManualThresholds } from '../src/config/store.mjs';
+import { defaultConfig } from '../src/config/store.mjs';
+import { clearManualThresholds } from '../src/config/edit.mjs';
 import {
   resolveTarget, inTierRange, unconfiguredMaterials,
   isExcluded, watchedMaterials, familiesOf, bandFor,

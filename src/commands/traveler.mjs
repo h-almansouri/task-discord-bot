@@ -13,6 +13,8 @@ import {
 } from 'discord.js';
 import { findTraveler } from '../rulebook/load.mjs';
 import { loadGuildConfig, updateGuildConfig, setTravelerTiers } from '../config/store.mjs';
+import * as edit from '../config/edit.mjs';
+import { parseWhole } from '../format.mjs';
 import {
   unconfiguredMaterials, watchedMaterials, familiesOf, inTierRange,
 } from '../tracker/thresholds.mjs';
@@ -241,11 +243,7 @@ async function runRemove(interaction, rulebook) {
   // Tidy up the message first — once the config entry is gone, so is its id.
   const removed = await removeTravelerMessage(interaction.client, interaction.guildId, name);
 
-  await updateGuildConfig(interaction.guildId, (c) => {
-    const travelers = { ...c.travelers };
-    delete travelers[name];
-    return { ...c, travelers };
-  });
+  await updateGuildConfig(interaction.guildId, (c) => edit.removeTraveler(c, name));
   invalidate(interaction.guildId);
 
   await interaction.reply({
@@ -304,13 +302,10 @@ async function runIgnore(interaction, rulebook, ignoring) {
     ? [...current, known.name]
     : current.filter((e) => String(e).toLowerCase() !== known.name.toLowerCase());
 
-  await updateGuildConfig(interaction.guildId, (c) => ({
-    ...c,
-    travelers: {
-      ...c.travelers,
-      [traveler.name]: { ...c.travelers[traveler.name], excluded },
-    },
-  }));
+  await updateGuildConfig(
+    interaction.guildId,
+    (c) => edit.setExcludedFamilies(c, traveler.name, excluded),
+  );
   invalidate(interaction.guildId);
 
   await interaction.reply({
@@ -394,9 +389,9 @@ export async function handleModal(interaction, { rulebook }) {
   const [, action, travelerName, key] = interaction.customId.split('|');
   if (action !== 'setmat') return;
 
-  const raw = interaction.fields.getTextInputValue('amount').trim().replace(/[, ]/g, '');
-  const amount = Number(raw);
-  if (!Number.isInteger(amount) || amount < 0) {
+  const raw = interaction.fields.getTextInputValue('amount').trim();
+  const amount = parseWhole(raw);
+  if (amount === null) {
     await interaction.reply({
       content: `"${raw}" is not a whole number. Try again from \`/traveler list\`.`,
       flags: MessageFlags.Ephemeral,
@@ -404,10 +399,10 @@ export async function handleModal(interaction, { rulebook }) {
     return;
   }
 
-  const config = await updateGuildConfig(interaction.guildId, (c) => ({
-    ...c,
-    absolute: { ...c.absolute, [key]: amount },
-  }));
+  const config = await updateGuildConfig(
+    interaction.guildId,
+    (c) => edit.setThresholds(c, { [key]: amount }).config,
+  );
   invalidate(interaction.guildId);
 
   const traveler = rulebook.travelers[travelerName];

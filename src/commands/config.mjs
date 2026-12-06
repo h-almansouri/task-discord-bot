@@ -6,13 +6,14 @@ import {
 } from 'discord.js';
 import {
   loadGuildConfig, updateGuildConfig, countContainers, setDefaultChannel, setTravelerChannel,
-  clearManualThresholds,
 } from '../config/store.mjs';
+import * as edit from '../config/edit.mjs';
 import { findMaterial } from '../rulebook/load.mjs';
-import { runOnce, invalidate } from '../tracker/poll.mjs';
-import { inTierRange, unconfiguredMaterials } from '../tracker/thresholds.mjs';
+import { runOnce, invalidate, applyChannelChange, missingPostPermissions } from '../tracker/poll.mjs';
+import { inTierRange, strandedAmong, bandCostRange } from '../tracker/thresholds.mjs';
 import { sanitizeHours } from '../reminder/rotation.mjs';
-import { currentRotation } from '../reminder/poll.mjs';
+import { reminderProblems, reminderTiming } from '../reminder/status.mjs';
+import { fitLines } from '../format.mjs';
 
 export function configCommands(rulebook) {
   const travelerChoices = Object.keys(rulebook.travelers).sort().map((n) => ({ name: n, value: n }));
@@ -36,13 +37,7 @@ export function configCommands(rulebook) {
       async run(interaction) {
         const channel = interaction.options.getChannel('channel');
         const traveler = interaction.options.getString('traveler');
-        const me = interaction.guild.members.me;
-        const perms = channel.permissionsFor(me);
-        const needed = [
-          [PermissionFlagsBits.ViewChannel, 'View Channel'],
-          [PermissionFlagsBits.SendMessages, 'Send Messages'],
-          [PermissionFlagsBits.EmbedLinks, 'Embed Links'],
-        ].filter(([flag]) => !perms?.has(flag)).map(([, name]) => name);
+        const needed = missingPostPermissions(channel, interaction.guild.members.me);
 
         if (needed.length) {
           await interaction.reply({
@@ -55,21 +50,9 @@ export function configCommands(rulebook) {
         // A real move strands the messages being edited in place; delete them
         // rather than leave them frozen at their last numbers. Re-running with
         // the same channel strands nothing and keeps every message.
-        let orphans = [];
-        await updateGuildConfig(interaction.guildId, (c) => {
-          const moved = traveler
-            ? setTravelerChannel(c, traveler, channel.id)
-            : setDefaultChannel(c, channel.id);
-          orphans = moved.orphans;
-          return moved.config;
-        });
-        for (const o of orphans) {
-          const ch = await interaction.client.channels.fetch(o.channelId).catch(() => null);
-          if (ch?.isTextBased?.()) {
-            await ch.messages.fetch(o.messageId).then((m) => m.delete()).catch(() => {});
-          }
-        }
-        invalidate(interaction.guildId);
+        await applyChannelChange(interaction.client, interaction.guildId, (c) => (traveler
+          ? setTravelerChannel(c, traveler, channel.id)
+          : setDefaultChannel(c, channel.id)));
 
         await interaction.reply({
           content: traveler
@@ -210,9 +193,7 @@ async function setTurnIns(interaction) {
   const count = interaction.options.getInteger('count');
   const traveler = interaction.options.getString('traveler');
 
-  await updateGuildConfig(interaction.guildId, (c) => (traveler
-    ? { ...c, overrides: { ...c.overrides, [traveler]: { ...c.overrides?.[traveler], turnIns: count } } }
-    : { ...c, turnIns: count }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.setTurnIns(c, count, traveler));
   invalidate(interaction.guildId);
 
   await interaction.reply({
@@ -221,14 +202,6 @@ async function setTurnIns(interaction) {
       : `Default is now **${count}** turn-ins. Per-traveler overrides still apply.`,
     flags: MessageFlags.Ephemeral,
   });
-}
-
-/** Replace any band covering the same range, then keep the list sorted. */
-function withBand(bands, tiers, turnIns) {
-  const kept = (bands ?? []).filter(
-    (b) => !(b?.tiers?.[0] === tiers[0] && b?.tiers?.[1] === tiers[1]),
-  );
-  return [...kept, { tiers, turnIns }].sort((a, b) => a.tiers[0] - b.tiers[0]);
 }
 
 async function setBand(interaction, rulebook) {
@@ -245,30 +218,15 @@ async function setBand(interaction, rulebook) {
     return;
   }
 
-  await updateGuildConfig(interaction.guildId, (c) => (traveler
-    ? {
-      ...c,
-      overrides: {
-        ...c.overrides,
-        [traveler]: {
-          ...c.overrides?.[traveler],
-          tierBands: withBand(c.overrides?.[traveler]?.tierBands, [min, max], turnIns),
-        },
-      },
-    }
-    : { ...c, tierBands: withBand(c.tierBands, [min, max], turnIns) }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.setBand(c, [min, max], turnIns, traveler));
   invalidate(interaction.guildId);
 
   // A band is turn-ins, not an amount, so what it costs varies by material.
-  // Showing two real examples makes the scale obvious before it surprises anyone.
-  const pool = Object.entries(rulebook.travelers)
-    .filter(([name]) => !traveler || name === traveler)
-    .flatMap(([, t]) => t.materials)
-    .filter((m) => m.fixed && m.tier >= min && m.tier <= max);
-  const costs = [...new Set(pool.map((m) => m.perTurnIn))].sort((a, b) => a - b);
-  const example = costs.length
-    ? ` For T${min}–T${max} that is ${(costs[0] * turnIns).toLocaleString()}` +
-      (costs.length > 1 ? ` to ${(costs.at(-1) * turnIns).toLocaleString()}` : '') +
+  // Showing the real range makes the scale obvious before it surprises anyone.
+  const cost = bandCostRange(rulebook, [min, max], turnIns, traveler);
+  const example = cost
+    ? ` For T${min}–T${max} that is ${cost.low.toLocaleString()}` +
+      (cost.high > cost.low ? ` to ${cost.high.toLocaleString()}` : '') +
       ' of each material, depending on how many a task asks for.'
     : '';
 
@@ -282,9 +240,7 @@ async function setBand(interaction, rulebook) {
 
 async function clearBands(interaction) {
   const traveler = interaction.options.getString('traveler');
-  await updateGuildConfig(interaction.guildId, (c) => (traveler
-    ? { ...c, overrides: { ...c.overrides, [traveler]: { ...c.overrides?.[traveler], tierBands: [] } } }
-    : { ...c, tierBands: [] }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.clearBands(c, traveler));
   invalidate(interaction.guildId);
 
   await interaction.reply({
@@ -310,44 +266,32 @@ async function setReminder(interaction) {
     return;
   }
 
-  const config = await updateGuildConfig(interaction.guildId, (c) => ({
-    ...c,
-    reminder: {
-      ...c.reminder,
-      roleId: role.id,
-      hoursBefore: hours ?? sanitizeHours(c.reminder?.hoursBefore),
-      channelId: channel?.id ?? c.reminder?.channelId ?? null,
-    },
+  const config = await updateGuildConfig(interaction.guildId, (c) => edit.patchReminder(c, {
+    roleId: role.id,
+    hoursBefore: hours ?? sanitizeHours(c.reminder?.hoursBefore),
+    channelId: channel?.id ?? c.reminder?.channelId ?? null,
   }));
 
   const effectiveHours = config.reminder.hoursBefore;
-  const channelId = config.reminder.channelId ?? config.channelId;
+  const problems = reminderProblems(interaction.guild, config, { role, channel });
+  const { channelId } = problems;
 
   const notes = [];
-  if (!channelId) {
+  if (problems.noChannel) {
     notes.push('no channel to ping in yet — run `/setup channel`, or pass `channel:` here');
   }
-  // A non-mentionable role posts fine but notifies nobody, unless the bot may
-  // force mentions in that channel. Warn now rather than at 3am on reroll day.
-  const target = channel ?? (channelId ? interaction.guild.channels.cache.get(channelId) : null);
-  const canForce = target?.permissionsFor?.(interaction.guild.members.me)
-    ?.has(PermissionFlagsBits.MentionEveryone);
-  if (!role.mentionable && !canForce) {
+  if (problems.unmentionable) {
     notes.push(`${role} isn't mentionable, so the ping won't notify anyone — ` +
       'make it mentionable, or grant me **Mention @everyone, @here and All Roles**');
   }
 
-  const rotation = currentRotation();
-  let timing = '';
-  if (rotation && rotation.atMs > Date.now()) {
-    const unix = Math.floor(rotation.atMs / 1000);
-    const pingUnix = Math.floor((rotation.atMs - effectiveHours * 3_600_000) / 1000);
-    timing = config.reminder.announcedFor === rotation.micros
-      ? `\nNext reroll <t:${unix}:F> — already pinged for this one, so the new settings apply from the next.`
-      : pingUnix * 1000 <= Date.now()
-        ? `\nNext reroll <t:${unix}:F> — that is inside the window, so the ping lands within a minute.`
-        : `\nNext reroll <t:${unix}:F> — the ping lands <t:${pingUnix}:R>.`;
-  }
+  const when = reminderTiming(config);
+  const timing = !when ? ''
+    : when.state === 'announced'
+      ? `\nNext reroll <t:${when.unix}:F> — already pinged for this one, so the new settings apply from the next.`
+      : when.state === 'due'
+        ? `\nNext reroll <t:${when.unix}:F> — that is inside the window, so the ping lands within a minute.`
+        : `\nNext reroll <t:${when.unix}:F> — the ping lands <t:${when.pingUnix}:R>.`;
 
   await interaction.reply({
     content: `Reroll reminder set: ${role}, **${effectiveHours}h** ahead, in ` +
@@ -358,10 +302,7 @@ async function setReminder(interaction) {
 }
 
 async function reminderOff(interaction) {
-  await updateGuildConfig(interaction.guildId, (c) => ({
-    ...c,
-    reminder: { ...c.reminder, roleId: null },
-  }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.patchReminder(c, { roleId: null }));
   await interaction.reply({
     content: 'Reroll reminder off. `/config reminder` turns it back on.',
     flags: MessageFlags.Ephemeral,
@@ -372,9 +313,7 @@ async function setVariableDefault(interaction, rulebook) {
   const amount = interaction.options.getInteger('amount');
   const traveler = interaction.options.getString('traveler');
 
-  await updateGuildConfig(interaction.guildId, (c) => (traveler
-    ? { ...c, overrides: { ...c.overrides, [traveler]: { ...c.overrides?.[traveler], variableDefault: amount } } }
-    : { ...c, variableDefault: amount }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.setVariableDefault(c, amount, traveler));
   invalidate(interaction.guildId);
 
   // Say how much this actually settled, since the point is avoiding the
@@ -406,9 +345,7 @@ async function setThreshold(interaction, rulebook) {
     return;
   }
 
-  await updateGuildConfig(interaction.guildId, (c) => ({
-    ...c, absolute: { ...c.absolute, [key]: amount },
-  }));
+  await updateGuildConfig(interaction.guildId, (c) => edit.setThresholds(c, { [key]: amount }).config);
   invalidate(interaction.guildId);
 
   await interaction.reply({
@@ -439,7 +376,7 @@ async function clearThresholds(interaction, rulebook) {
   // together, and each should be told only what their own call removed.
   let cleared = [];
   const config = await updateGuildConfig(interaction.guildId, (c) => {
-    const result = clearManualThresholds(c);
+    const result = edit.clearManualThresholds(c);
     cleared = result.cleared;
     return result.config;
   });
@@ -452,22 +389,14 @@ async function clearThresholds(interaction, rulebook) {
   // A varying-quantity material has no turn-in maths to fall back on. If no
   // default covers it either, the reset has left it with no target at all and
   // the tracker stops watching it — say so now rather than let it go unnoticed.
-  const clearedKeys = new Set(cleared.map((c) => c.key));
-  const stranded = new Map();
-  for (const name of Object.keys(config.travelers ?? {})) {
-    const traveler = rulebook.travelers[name];
-    if (!traveler) continue;
-    for (const m of unconfiguredMaterials(config, name, traveler)) {
-      if (clearedKeys.has(m.key)) stranded.set(m.key, m.name);
-    }
-  }
+  const stranded = strandedAmong(config, rulebook, cleared.map((c) => c.key));
 
   const count = cleared.length;
   let content = `Reset **${count}** manual threshold${count === 1 ? '' : 's'}. ` +
     'Targets come from tier bands, turn-ins and the varying-quantity default again.';
 
-  if (stranded.size) {
-    const names = [...stranded.values()];
+  if (stranded.length) {
+    const names = stranded.map((m) => m.name);
     const shown = names.slice(0, 10).map((n) => `**${n}**`).join(', ');
     content += `\n⚠️ Left without a target, so no longer tracked: ${shown}` +
       (names.length > 10 ? ` and ${names.length - 10} more` : '') +
@@ -479,16 +408,7 @@ async function clearThresholds(interaction, rulebook) {
   // record of them left. List as many as the message has room for.
   const lines = cleared.map(({ key, amount }) => `${findMaterial(rulebook, key)?.name ?? key}: ${amount}`);
   content += '\n\nRemoved, in case you want any back:';
-  const overflow = (hidden) => `\n…and ${hidden} more`;
-  let listed = 0;
-  for (const line of lines) {
-    const remaining = lines.length - listed - 1;
-    const reserve = remaining ? overflow(remaining).length : 0;
-    if (content.length + 1 + line.length + reserve > CONTENT_LIMIT) break;
-    content += `\n${line}`;
-    listed++;
-  }
-  if (listed < lines.length) content += overflow(lines.length - listed);
+  content += fitLines(lines, CONTENT_LIMIT - content.length);
 
   await interaction.reply({ content, flags: MessageFlags.Ephemeral });
 }

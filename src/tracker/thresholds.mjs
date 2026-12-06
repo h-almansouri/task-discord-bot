@@ -26,6 +26,24 @@ export function bandFor(bands, tier) {
     .find((b) => tier >= b.tiers[0] && tier <= b.tiers[1]) ?? null;
 }
 
+/**
+ * What a band of so many turn-ins comes to across the materials it covers: the
+ * cheapest and the dearest amount, or null when it covers nothing.
+ *
+ * A band is turn-ins, not an amount, so 250 of them is 2,500 of one material
+ * and 75,000 of another. Showing the range when a band is set makes the scale
+ * obvious before it surprises anyone.
+ */
+export function bandCostRange(rulebook, tiers, turnIns, travelerName = null) {
+  const costs = Object.entries(rulebook.travelers ?? {})
+    .filter(([name]) => !travelerName || name === travelerName)
+    .flatMap(([, traveler]) => traveler.materials)
+    .filter((m) => m.fixed && m.tier >= tiers[0] && m.tier <= tiers[1])
+    .map((m) => m.perTurnIn);
+  if (!costs.length) return null;
+  return { low: Math.min(...costs) * turnIns, high: Math.max(...costs) * turnIns };
+}
+
 /** Resolution order, first match wins. */
 export function resolveTarget(config, travelerName, material) {
   const absolute = config.absolute?.[material.key];
@@ -117,6 +135,28 @@ export function watchedMaterials(config, travelerName, traveler) {
 export function unconfiguredMaterials(config, travelerName, traveler) {
   return watchedMaterials(config, travelerName, traveler)
     .filter((m) => !resolveTarget(config, travelerName, m).configured);
+}
+
+/**
+ * Which of these materials are watched by a tracked traveler and have no target.
+ *
+ * Asked after per-material numbers are removed: a varying-quantity material has
+ * no turn-in maths to fall back on, so if no default covers it either, clearing
+ * its number leaves it with nothing and the tracker stops watching it. Limited
+ * to the keys given so that materials which were already waiting for a number
+ * are not blamed on whatever was just cleared.
+ */
+export function strandedAmong(config, rulebook, keys) {
+  const wanted = new Set(keys);
+  const stranded = new Map();
+  for (const name of Object.keys(config.travelers ?? {})) {
+    const traveler = rulebook.travelers?.[name];
+    if (!traveler) continue;
+    for (const m of unconfiguredMaterials(config, name, traveler)) {
+      if (wanted.has(m.key)) stranded.set(m.key, m);
+    }
+  }
+  return [...stranded.values()];
 }
 
 /** Every distinct family a traveler can ask for, in display order. */
