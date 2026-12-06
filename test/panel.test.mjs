@@ -13,7 +13,7 @@ import { loadRulebook } from '../src/rulebook/load.mjs';
 import { loadGuildConfig } from '../src/config/store.mjs';
 import { ACTIONS } from '../src/panel/handlers.mjs';
 import { parse, PREFIX } from '../src/panel/ids.mjs';
-import { createWorld, offline, IDS } from '../test-support/discord.mjs';
+import { createWorld, offline, bitjita, IDS } from '../test-support/discord.mjs';
 
 const rulebook = await loadRulebook();
 
@@ -1041,4 +1041,171 @@ test('/setup channel still moves the tracker and tidies up behind it', async (t)
   const refused = await w.say('setup', 'channel', { channel: IDS.locked });
   assert.match(refused.text, /^I can't post in <#900000000000000012>\. Missing: \*\*Send Messages\*\*\./);
   assert.equal((await saved(w)).channelId, IDS.other);
+});
+
+test('/traveler add still walks through the numbers a traveler needs', async (t) => {
+  // The prompt, its menu and its form are older code, but they now go through
+  // the shared dispatcher and save through the shared edits.
+  offline(t);
+  const w = await createWorld(t, { rulebook, config: { travelers: {} } });
+  const { panel } = w;
+
+  const plain = await w.say('traveler', 'add', { name: 'Alesi', tier_min: 1, tier_max: 5 });
+  assert.match(plain.text, /^Tracking \*\*Alesi\*\* at tiers 1–5 — 25 materials, all ready\./);
+
+  const prompted = await w.say('traveler', 'add', { name: 'Svim' });
+  const prompt = prompted.replies[0];
+  assert.match(prompt.embeds[0].title, /^Svim — 1 material\(s\) need a number$/);
+  panel.adopt(prompt);
+
+  await panel.choose('tv|pickmat|Svim', SALT.key);
+  assert.equal(panel.form.title, 'Target for Salt');
+
+  // Anything that is not plainly a whole number is refused rather than coerced:
+  // Number('1e3') is 1000, and that is not what someone who typed it meant.
+  const refused = await panel.submit({ amount: '1e3' }, { sideAllowed: true });
+  assert.match(refused.body.content, /^"1e3" is not a whole number/);
+  assert.deepEqual((await saved(w)).absolute, {});
+
+  panel.adopt(prompt);
+  await panel.choose('tv|pickmat|Svim', SALT.key);
+  await panel.submit({ amount: '2,500' });
+  assert.deepEqual((await saved(w)).absolute, { [SALT.key]: 2500 });
+  assert.match(panel.screen.content, /^\*\*Salt\*\* set to \*\*2500\*\*\. All of Svim's materials are configured\./);
+
+  const listed = await w.say('traveler', 'list');
+  assert.match(listed.replies[0].embeds[0].description, /\*\*Alesi\*\* — tiers 1–5 · 25 materials/);
+  assert.doesNotMatch(listed.replies[0].embeds[0].description, /awaiting a threshold/);
+});
+
+const CLAIM_ID = '864691128488445884';
+/** bitjita, for a search that matches one claim holding two buildings. */
+const ONE_CLAIM = {
+  '/api/players': { players: [] },
+  '/api/claims': { claims: [{ entityId: CLAIM_ID, name: 'Mystic Embassy', regionName: 'Region 7' }] },
+  [`/api/claims/${CLAIM_ID}/inventories`]: {
+    buildings: [
+      { entityId: '7001', buildingName: 'Rough Barter Stall', buildingNickname: 'Alesi Tasks', inventory: [] },
+      { entityId: '7002', buildingName: 'Rough Storage', inventory: [] },
+    ],
+  },
+};
+
+/** Follow the container picker — whichever way it was opened — through to Save. */
+async function pickEverything(panel, picker) {
+  panel.adopt(picker);
+  assert.equal(picker.embeds[0].title, 'Tracking Mystic Embassy');
+  const session = panel.ids.find((id) => id.startsWith('st|grp|')).split('|')[2];
+
+  await panel.choose(`st|grp|${session}`, 'claim');
+  await panel.choose(`st|pick|${session}|0`, ['7001', '7002']);
+  await panel.click(`st|back|${session}`);
+  assert.match(panel.screen.embeds[0].footer.text, /^2 container\(s\) selected/);
+  await panel.click(`st|save|${session}`);
+  assert.match(panel.screen.content, /^Now tracking \*\*2\*\* container\(s\) from \*\*Mystic Embassy\*\*/);
+}
+
+const EXPECTED_STORAGE = [{
+  source: { type: 'claim', id: CLAIM_ID, name: 'Mystic Embassy' },
+  containers: [
+    { id: '7001', name: 'Alesi Tasks', origin: 'claim' },
+    { id: '7002', name: 'Rough Storage', origin: 'claim' },
+  ],
+}];
+
+test('adding storage from the panel leads through the picker to tracked containers', async (t) => {
+  const w = await createWorld(t, { rulebook, config: {} });
+  const asked = bitjita(t, ONE_CLAIM);
+  const { panel } = w;
+  await panel.open();
+  await panel.click('set|stor');
+  assert.match(panel.text, /Nothing picked yet/);
+
+  await panel.click('set|storadd');
+  const added = await panel.submit({ name: 'Mystic Embassy' }, { sideAllowed: true });
+  assert.equal(added.kind, 'side', 'the picker should arrive as a message of its own');
+  assert.deepEqual(asked, ['/api/players', '/api/claims', `/api/claims/${CLAIM_ID}/inventories`]);
+
+  await pickEverything(panel, added.body);
+  assert.deepEqual((await saved(w)).storages, EXPECTED_STORAGE);
+
+  // Back in the panel, the next click shows what was just saved.
+  await panel.open();
+  assert.match(panel.text, /2 containers from 1 source/);
+});
+
+test('changing a source\'s containers from the panel reopens the picker with them ticked', async (t) => {
+  const w = await createWorld(t, { rulebook, config: { storages: [{ ...EXPECTED_STORAGE[0], containers: [EXPECTED_STORAGE[0].containers[0]] }] } });
+  bitjita(t, ONE_CLAIM);
+  const { panel } = w;
+  await panel.open();
+  await panel.click('set|stor');
+  await panel.choose('set|src', `claim:${CLAIM_ID}`);
+  const edited = await panel.click(`set|srcedit|claim:${CLAIM_ID}`, { sideAllowed: true });
+  assert.match(edited.body.embeds[0].footer.text, /^1 container\(s\) selected/, 'what is already tracked starts ticked');
+
+  await pickEverything(panel, edited.body);
+  assert.deepEqual((await saved(w)).storages, EXPECTED_STORAGE);
+});
+
+test('/storage add still defers, looks the name up and opens the picker', async (t) => {
+  const w = await createWorld(t, { rulebook, config: {} });
+  bitjita(t, ONE_CLAIM);
+  const { sent, replies } = await w.say('storage', 'add', { name: 'Mystic Embassy' });
+
+  // The lookup can outlast Discord's three seconds, so the command must
+  // acknowledge first and fill the answer in afterwards.
+  const first = sent.find((r) => r.route.endsWith('/callback')).body;
+  assert.equal(first.type, 5, 'expected a deferred reply');
+  assert.equal(first.data.flags & 64, 64, 'the picker should be private');
+
+  await pickEverything(w.panel, replies.at(-1));
+  assert.deepEqual((await saved(w)).storages, EXPECTED_STORAGE);
+});
+
+test('/storage add says so when bitjita cannot be reached', async (t) => {
+  offline(t);
+  const w = await createWorld(t, { rulebook, config: {} });
+  const { text } = await w.say('storage', 'add', { name: 'Velcruza' });
+  assert.match(text, /Could not reach bitjita/);
+  assert.doesNotMatch(text, /Nothing called/, 'an outage must not read as a misspelt name');
+});
+
+test('/storage add still says when a name matches nothing', async (t) => {
+  const w = await createWorld(t, { rulebook, config: {} });
+  bitjita(t, { '/api/players': { players: [] }, '/api/claims': { claims: [] } });
+  const { text } = await w.say('storage', 'add', { name: 'Nobody At All' });
+  assert.match(text, /Nothing called "Nobody At All" — no player or claim matched\./);
+});
+
+test('one of the two searches failing is survivable', async (t) => {
+  // Only the claim search answers; the player search is a server error.
+  const w = await createWorld(t, { rulebook, config: {} });
+  const real = globalThis.fetch;
+  t.after(() => { globalThis.fetch = real; });
+  globalThis.fetch = async (url) => {
+    const { pathname } = new URL(url);
+    if (pathname === '/api/players') return { status: 500, ok: false, json: async () => null };
+    const body = ONE_CLAIM[pathname];
+    return { status: body ? 200 : 404, ok: Boolean(body), json: async () => body ?? null };
+  };
+  const { replies } = await w.say('storage', 'add', { name: 'Mystic Embassy' });
+  assert.equal(replies.at(-1).embeds[0].title, 'Tracking Mystic Embassy');
+});
+
+test('/traveler update, /storage list and remove, and /ping still answer', async (t) => {
+  offline(t);
+  const w = await createWorld(t, { rulebook, config: LIVED_IN });
+
+  const updated = await w.say('traveler', 'update', { name: 'Rumbagh', tier_max: 3 });
+  assert.match(updated.text, /^Updated \(kept channel <#900000000000000011>\) \*\*Rumbagh\*\* at tiers 1–3/);
+  assert.deepEqual((await saved(w)).travelers.Rumbagh, { tiers: [1, 3], channelId: IDS.other });
+
+  const list = await w.say('storage', 'list');
+  assert.match(list.replies[0].embeds[0].description, /\*\*1\. Velcruza\*\* \*\(player\)\* — 2 container\(s\)/);
+
+  assert.match((await w.say('storage', 'remove', { number: 1 })).text, /^Stopped tracking \*\*Velcruza\*\* \(2 container\(s\)\)\./);
+  assert.equal((await saved(w)).storages.length, 1);
+
+  assert.match((await w.say('ping')).text, /^Pong/);
 });

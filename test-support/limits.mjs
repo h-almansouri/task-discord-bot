@@ -181,24 +181,37 @@ export function checkModal(modal, where = 'form') {
   assert.ok(fields.length >= 1 && fields.length <= 5, `${where}: a form holds 1 to 5 fields, not ${fields.length}`);
 
   const ids = new Set();
-  for (const label of fields) {
-    assert.equal(label.type, T.LABEL, `${where}: each field should be wrapped in a Label`);
-    within(label.label, 45, `${where}: field name`);
-    if (label.description !== undefined) within(label.description, 100, `${where}: field help`);
+  for (const top of fields) {
+    let input;
+    if (top.type === T.LABEL) {
+      within(top.label, 45, `${where}: field name`);
+      if (top.description !== undefined) within(top.description, 100, `${where}: field help`);
+      input = top.component;
+      assert.equal(input?.type, T.TEXT_INPUT, `${where}: a Label here should wrap a text input`);
+      assert.equal(input.label, undefined, `${where}: a text input inside a Label must not carry its own label`);
+    } else {
+      // The older shape, which the /traveler add prompt still uses: a row
+      // holding one text input that carries its own name.
+      assert.equal(top.type, T.ROW, `${where}: a field is a Label or a row, not type ${top.type}`);
+      assert.equal(top.components?.length, 1, `${where}: a form row holds exactly one text input`);
+      [input] = top.components;
+      assert.equal(input.type, T.TEXT_INPUT, `${where}: a form row should hold a text input`);
+      within(input.label, 45, `${where}: field name`);
+    }
 
-    const input = label.component;
-    assert.equal(input?.type, T.TEXT_INPUT, `${where}: a Label here should wrap a text input`);
     within(input.custom_id, 100, `${where}: field custom id`);
     assert.ok(!ids.has(input.custom_id), `${where}: field id "${input.custom_id}" appears twice`);
     ids.add(input.custom_id);
     assert.ok([1, 2].includes(input.style), `${where}: text input style ${input.style}`);
-    assert.equal(input.label, undefined, `${where}: a text input inside a Label must not carry its own label`);
 
     const min = input.min_length ?? 0;
     const max = input.max_length ?? 4000;
     assert.ok(min >= 0 && min <= 4000 && max >= 1 && max <= 4000 && min <= max, `${where}: field length ${min}–${max}`);
     if (input.placeholder !== undefined) within(input.placeholder, 100, `${where}: placeholder`);
-    if (input.value !== undefined) {
+    // An empty pre-fill is let through. The docs give a maximum and no minimum,
+    // and the /traveler add prompt has sent one for an unset material since it
+    // was written. The settings panel leaves the field off instead.
+    if (input.value !== undefined && input.value !== '') {
       within(input.value, 4000, `${where}: pre-filled value`);
       assert.ok(
         input.value.length >= min && input.value.length <= max,

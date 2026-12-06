@@ -341,8 +341,18 @@ export async function createWorld(t, { rulebook, config = {}, canManage = true }
       return this;
     },
 
+    /**
+     * Drive some other message the bot sent — the prompt `/traveler add` replies
+     * with, say — with the same click, choose and submit.
+     */
+    adopt(body) {
+      checkMessage(body, 'adopted message');
+      Object.assign(this, { screen: body, form: null, last: null });
+      return this;
+    },
+
     message() {
-      return rawMessage(IDS.panel, IDS.channel, { components: this.screen.components, flags: this.screen.flags | EPHEMERAL });
+      return rawMessage(IDS.panel, IDS.channel, { ...this.screen, flags: (this.screen.flags ?? 0) | EPHEMERAL });
     },
 
     /** Press a button. It has to be on screen and enabled, as it would for a person. */
@@ -403,17 +413,24 @@ export async function createWorld(t, { rulebook, config = {}, canManage = true }
     async submit(values = {}, options) {
       assert.ok(this.form, 'no form is open');
       const form = this.form;
-      const fields = form.components.map((label) => label.component);
+      // A field is a Label wrapping a text input, or — the older shape — a row holding one.
+      const inputOf = (top) => (top.type === ComponentType.Label ? top.component : top.components[0]);
+      const fields = form.components.map(inputOf);
       for (const id of Object.keys(values)) {
         assert.ok(fields.some((f) => f.custom_id === id), `the form has no field "${id}": ${fields.map((f) => f.custom_id).join(', ')}`);
       }
-      const components = fields.map((f, i) => {
+      const components = form.components.map((top, i) => {
+        const f = inputOf(top);
         const value = String(values[f.custom_id] ?? f.value ?? '');
         // Discord's own form would not let these through, so neither does this.
         if (f.required !== false) assert.ok(value.length >= 1, `field "${f.custom_id}" is required`);
         if (value.length) assert.ok(value.length >= (f.min_length ?? 0), `field "${f.custom_id}" needs ${f.min_length} characters`);
         assert.ok(value.length <= (f.max_length ?? 4000), `"${value}" is too long for field "${f.custom_id}" (max ${f.max_length})`);
-        return { type: ComponentType.Label, id: i * 2 + 1, component: { type: ComponentType.TextInput, id: i * 2 + 2, custom_id: f.custom_id, value } };
+        // What comes back mirrors the shape that was sent.
+        const input = { type: ComponentType.TextInput, id: i * 2 + 2, custom_id: f.custom_id, value };
+        return top.type === ComponentType.Label
+          ? { type: ComponentType.Label, id: i * 2 + 1, component: input }
+          : { type: ComponentType.ActionRow, id: i * 2 + 1, components: [input] };
       });
       this.last = `submitting ${form.custom_id}`;
       return this.absorb(await run({
@@ -433,4 +450,26 @@ export function offline(t) {
   const real = globalThis.fetch;
   globalThis.fetch = async () => { throw new TypeError('fetch failed (tests run offline)'); };
   t.after(() => { globalThis.fetch = real; });
+}
+
+/**
+ * Answer bitjita's API from a table of paths, so a storage lookup can be
+ * followed all the way through without a network. A path not in the table is a
+ * 404, which is what bitjita itself says for something it does not have.
+ *
+ * @returns the paths that were asked for, in order
+ */
+export function bitjita(t, routes) {
+  const real = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    const { pathname } = new URL(url);
+    asked.push(pathname);
+    const body = routes[pathname];
+    return body === undefined
+      ? { status: 404, ok: false, json: async () => null }
+      : { status: 200, ok: true, json: async () => body };
+  };
+  t.after(() => { globalThis.fetch = real; });
+  return asked;
 }
