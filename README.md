@@ -21,6 +21,7 @@ Feature-complete: everything below works end to end. Hosting is the open questio
 | Storage picker + per-guild config (`/storage`) | done |
 | Thresholds, tier bands, live per-traveler tracker | done |
 | Weekly rotation reminder | done |
+| Settings panel (`/settings`) — everything above, by clicking | done |
 
 ## Commands
 
@@ -29,8 +30,12 @@ npm install
 npm run rulebook     # fetch game data -> data/rulebook.json
 npm run commands     # register slash commands, for every server at once
 npm start            # run the bot
-npm test             # data layer only, no Discord needed
+npm test             # everything, offline — no token or network needed
 ```
+
+The tests include the commands and the settings panel themselves: a real discord.js
+client with no connection is fed interactions shaped as Discord sends them, and what the
+bot sends back is checked against Discord's documented limits (DESIGN.md §11).
 
 ## How the data works
 
@@ -61,9 +66,18 @@ src/tracker/render.mjs      embeds, within the 6000-char budget
 src/tracker/poll.mjs        the 20s loop, edit-on-change
 src/reminder/rotation.mjs   reroll clock parsing, the ping window
 src/reminder/poll.mjs       relay reads a few times a day, ping once per rotation
+src/reminder/status.mjs     what is worth saying about the reminder as it stands
 src/config/store.mjs      per-guild config, serialised writes
-src/commands/             slash commands and component routing
+src/config/edit.mjs       every change to targets and travelers, as plain functions
+src/commands/             slash commands, component routing, the dispatcher
+src/panel/ids.mjs         the settings panel's custom ids — all of its state
+src/panel/text.mjs        grouping materials, putting a target into words
+src/panel/views.mjs       the panel's screens
+src/panel/forms.mjs       the panel's forms
+src/panel/handlers.mjs    what each click, pick and submission does
+src/format.mjs            small text helpers shared by commands and panel
 src/bot.mjs               entry point
+test-support/             an offline discord.js client and Discord's limits, for tests
 ```
 
 Data from community projects: [bitjita](https://bitjita.com) and

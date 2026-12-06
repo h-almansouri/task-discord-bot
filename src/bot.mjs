@@ -1,7 +1,8 @@
 import 'dotenv/config';
-import { Client, GatewayIntentBits, Events, MessageFlags } from 'discord.js';
+import { Client, GatewayIntentBits, Events } from 'discord.js';
 import { loadRulebook } from './rulebook/load.mjs';
-import { buildCommands, routeComponent, routeModal } from './commands/index.mjs';
+import { buildCommands } from './commands/index.mjs';
+import { createDispatcher } from './commands/dispatch.mjs';
 import { startTracker, DEFAULT_INTERVAL_MS } from './tracker/poll.mjs';
 import { startReminder } from './reminder/poll.mjs';
 
@@ -36,32 +37,7 @@ client.once(Events.ClientReady, (c) => {
   console.log('reminder watching the reroll timer');
 });
 
-client.on(Events.InteractionCreate, async (interaction) => {
-  try {
-    if (interaction.isAutocomplete()) {
-      await commands.get(interaction.commandName)?.autocomplete?.(interaction);
-      return;
-    }
-    if (interaction.isChatInputCommand()) {
-      await commands.get(interaction.commandName)?.run(interaction);
-      return;
-    }
-    if (interaction.isModalSubmit()) {
-      await routeModal(interaction, ctx);
-      return;
-    }
-    if (interaction.isStringSelectMenu() || interaction.isButton()) {
-      await routeComponent(interaction, ctx);
-    }
-  } catch (err) {
-    const label = interaction.commandName ?? interaction.customId ?? 'interaction';
-    console.error(`${label} failed:`, err);
-    if (interaction.isAutocomplete?.()) return;
-    const msg = { content: 'That hit an error. Check the bot logs.', flags: MessageFlags.Ephemeral };
-    if (interaction.deferred || interaction.replied) await interaction.followUp(msg).catch(() => {});
-    else await interaction.reply?.(msg).catch(() => {});
-  }
-});
+client.on(Events.InteractionCreate, createDispatcher({ commands, ctx }));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {

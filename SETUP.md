@@ -121,6 +121,15 @@ serving 1 guild(s): Your Server
 
 ## 5. Using it
 
+**The quick way is `/settings`.** It opens a panel only you can see, with everything the
+bot can be told in one place: storage, travelers, targets, channels and the reminder. On a
+new server it starts with a short list of what is still to set up. Click through that and
+you are done — nothing else in this section is needed. [More on the panel
+below](#the-settings-panel).
+
+Everything the panel does can also be done with individual commands, which is what the
+rest of this section describes. The two share the same code, so use whichever suits.
+
 **The three-step setup**, in order:
 
 ```
@@ -144,6 +153,7 @@ That way people can follow the travelers they care about and mute the rest.
 
 | Command | What it does |
 |---|---|
+| `/settings` | the panel: all of the below, by clicking |
 | `/ping` | confirms the bot is connected, shows heartbeat latency |
 | `/traveler add name:… tier_min:… tier_max:…` | start tracking a traveler |
 | `/traveler update name:… tier_min:… tier_max:…` | change its tiers, keeping everything else |
@@ -222,6 +232,41 @@ day — so the moment it names is the real one, not a guess. One catch: **the ro
 mentionable** (Server Settings → Roles → "Allow anyone to @mention this role"), or the
 bot needs the *Mention @everyone, @here and All Roles* permission — otherwise the message
 posts but notifies nobody. The command warns you if that's the case.
+
+### The settings panel
+
+`/settings` opens the home screen. From there:
+
+| Go to | To change |
+|---|---|
+| **Storage** | which containers count as stock — add a player or claim, change its containers, stop tracking it |
+| **Defaults** | turn-ins, tier bands and the varying-quantity default that every traveler uses unless it has its own; reset every manual threshold |
+| **Channel and reminder** | the default channel, and the reroll reminder's role, timing and channel |
+| **a traveler** (the menu) | its tiers, its channel, its own turn-ins and bands, which families are watched, and its thresholds |
+| **Add travelers** | track more of them — pick several at once |
+
+A few things worth knowing:
+
+- **A traveler's page says where each setting comes from** — "its own" or "the default".
+  Leaving a field blank hands that setting back to the default, which the individual
+  commands could never do.
+- **Families watched is a tick-list.** Untick a family to stop watching all of its tiers;
+  tick it to bring it back. One click instead of a `/traveler ignore` per family.
+- **Thresholds are edited a family at a time.** Open a family and every tier is listed
+  with its target and the rule that produced it — a band, a turn-in count, a manual
+  number. *Edit T1–T5* opens a form with five numbers; a blank field means "work it out
+  automatically", so blanking one is how a single manual threshold is removed.
+- **Some items are shared.** Rumbagh and Svim both ask for Parchment, and Brico and Svim
+  for Cloth Tarp and Timber. A manual threshold belongs to the item, so setting one under
+  either traveler sets it for both; the family's page says so.
+- **Moving the tracker needs Manage Server**, exactly as `/setup channel` does. Everything
+  else on the panel is open to whoever can run `/settings`, like the commands it mirrors.
+- **Adding storage opens the container picker in a message of its own**, underneath the
+  panel. Finish there, then carry on in the panel.
+- **The panel can be left open.** Every click redraws it from what is actually saved, so
+  it cannot act on stale numbers, and it keeps nothing in the bot's memory, so a bot
+  restart does not break one that is already open. If Discord itself is restarted the
+  panel disappears — run `/settings` again.
 
 ---
 

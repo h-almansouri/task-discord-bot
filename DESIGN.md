@@ -385,6 +385,7 @@ whose name has drifted, since that's a signal the layout changed.
 ## 7. Commands
 
 ```
+/settings                         # the panel: all of the below, by clicking (§11)
 /setup channel #channel
 /storage add "Velcruza"           # player or claim name -> container picker
 /storage add "Mystic Embassy"
@@ -574,3 +575,108 @@ Settled since the first draft:
   only if someone tracks players in double digits.
 
 Nothing blocking remains. What's left is a hosting decision, not code.
+
+---
+
+## 11. The settings panel
+
+`/settings` opens a private panel that does by clicking what the twenty-odd subcommands
+do by typing. The commands stay; both call the same functions.
+
+### Why it exists
+
+Three things about the commands, found by reading them rather than by complaint:
+
+- **Settings were scattered and write-only.** Tiers under `/traveler`, turn-ins under
+  `/config`, channels under `/setup`, and a separate `/config show` to see the result.
+- **Bulk edits cost a command each.** Ten tiers of thresholds was ten commands.
+- **Several settings could be set and never unset.** A traveler's own turn-ins, its own
+  varying default, its own channel, a single band, a single threshold, the reminder's
+  channel — each had a way in and no way back. The panel gives every one of them a way
+  back, mostly as "leave the field blank".
+
+### Shape
+
+The screens follow the resolution order of §5, which is what makes them legible:
+
+```
+Home ─┬─ Defaults ── tier bands            what everyone uses
+      ├─ a traveler ─┬─ its own bands      what one traveler overrides
+      │              ├─ its channel
+      │              └─ a family ── form   one material's own number
+      ├─ Channel and reminder
+      └─ Storage ── a source
+```
+
+Each level says what it inherits — "5 — the default", "8 — its own" — and a family's page
+lists every tier with its target and **the rule that produced it**. Six rules decide a
+target and the first match wins; nobody can run that in their head, and "why is this
+5,000?" had no answer short of reading §5.
+
+### Decisions
+
+- **Components V2 here, embeds for the tracker.** §4.17 rejected V2 for the tracker
+  because one Section per material family hit the 40-component cap at two travelers. A
+  settings screen is the opposite case: a handful of settings, each wanting the one thing
+  V2 does well — a line of text with its own button beside it. The busiest screen, a
+  traveler's, is 30 components.
+- **No state.** Everything a click needs is in the custom id of the thing clicked
+  (`set|thr|Rumbagh|Plank|0`), and every screen is redrawn from the saved config. The
+  storage picker keeps a session in memory and so dies on every deploy ("that picker
+  expired"); the panel cannot. It also means a panel can never act on a stale idea of
+  what is saved — at worst it finds its traveler has gone, and says so.
+- **Forms take typed numbers and nothing else.** A form holds five fields, which is why
+  thresholds are edited in blocks of five — the same T1–T5 / T6–T10 split as §8. Blocks
+  are cut by tier window, not position, so a block means the same tiers for every family.
+  Each field is a text input inside a Label, whose help line says what the bot will use
+  if the field is left empty.
+- **Channel and role pickers sit on the message, not in a form.** Forms can hold them
+  now, but on a message they are the older, plainer feature, and the panel has no way to
+  be tried against Discord before someone uses it.
+- **Untiered materials are one group.** Ramparte's thirteen families hold one or two
+  items each; paging through thirteen screens of one row would be miserable, so his
+  fifteen materials are a single numbered list, edited five at a time.
+- **Permissions match the commands exactly.** Moving the tracker needs Manage Server,
+  because `/setup channel` does and the panel must not be a way around it. Everything
+  else is open to whoever can run `/settings`, like the commands it mirrors. Discord's
+  command permissions do not cover clicks, so the channel check is the bot's own.
+- **The storage picker opens in its own message.** It is built from embeds, and a message
+  sent with the V2 flag can never go back to having them.
+- **Anything that throws work away asks first** — stop tracking, reset every threshold —
+  and the reset says before it happens which materials it would leave with no target.
+
+### Findings
+
+1. **Channel and role pickers were being dropped.** They arrive as their own interaction
+   types, and `bot.mjs` routed only buttons and text menus. The dispatcher now takes every
+   component (`isMessageComponent()`), and lives in its own module because `bot.mjs` logs
+   in the moment it is loaded.
+2. **A pre-filled value longer than its field's `max_length` gets the whole form
+   refused.** `/config threshold` accepts numbers far longer than the panel's forms, so a
+   field stretches to fit whatever is already saved.
+3. **Overlapping bands are legal and the rule between them was invisible.** `bandFor`
+   sorts by start and takes the first match. A real server had `T1–T10` and `T1` on
+   Ramparte, who has no tiered materials at all, so neither did anything. The bands screen
+   now says both things: which band wins, and when bands cannot apply.
+4. **A warning per overlapping pair overran the text limit.** Ten nested bands overlap in
+   45 pairs. Found by building every screen for a config with everything set to its
+   maximum; the screen now spells out three pairs and counts the rest.
+5. **A bitjita outage read as "nothing is called that".** `resolveSource` swallowed both
+   search failures. It now throws when both fail, and still tolerates one.
+
+### What was and was not verified
+
+*Verified offline (2026-12-06):* every screen and form the real rulebook can produce,
+including for a config with everything set to its maximum, stays inside the limits in
+Discord's developer docs — 40 components and 4,000 characters of text to a message, 25
+options to a menu, 5 buttons to a row, 5 fields to a form, 100 characters to a custom id.
+A crawler opens the panel and presses every control on every screen it can reach (35
+screens, 280 clicks), through a real discord.js client fed gateway-shaped payloads, with
+what the bot sends caught after discord.js has serialised it.
+
+*Not verified:* the panel had not been run against Discord itself when this was written.
+The limits above are a reading of the documentation, and Discord is the only authority
+on what it accepts. One thing the docs do not state at all: whether a button on a private
+message still works once the original interaction's 15-minute token has expired. Each
+click is a new interaction with its own token, so it should; if it does not, running
+`/settings` again is the whole cost.

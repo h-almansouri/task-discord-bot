@@ -140,7 +140,7 @@ test('every /traveler traveler picker uses autocomplete, not fixed choices', () 
 
 test('the expected commands are registered', () => {
   const names = buildCommands(rulebook).map((c) => c.data.name).sort();
-  assert.deepEqual(names, ['config', 'ping', 'refresh', 'setup', 'storage', 'traveler']);
+  assert.deepEqual(names, ['config', 'ping', 'refresh', 'settings', 'setup', 'storage', 'traveler']);
 });
 
 test('/traveler exposes add and update as separate subcommands', () => {

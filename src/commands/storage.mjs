@@ -164,9 +164,19 @@ export function storageCommands() {
 }
 
 async function runAdd(interaction) {
-  const query = interaction.options.getString('name');
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  await startAdd(interaction, interaction.options.getString('name'));
+}
 
+/**
+ * Look a name up and open the container picker for it.
+ *
+ * Expects an interaction that has already been deferred as an ephemeral reply:
+ * the lookup talks to bitjita and can outlast Discord's three seconds. Shared
+ * with the settings panel, which gets the name from a form rather than a
+ * command option.
+ */
+export async function startAdd(interaction, query) {
   let candidates, exact;
   try {
     ({ candidates, exact } = await resolveSource(query));
@@ -208,7 +218,8 @@ async function runAdd(interaction) {
   await beginPicker(interaction, source);
 }
 
-async function beginPicker(interaction, source) {
+/** Open the picker for a known source. Expects an already-deferred interaction. */
+export async function beginPicker(interaction, source) {
   await interaction.editReply({
     content: `Fetching containers for **${source.name}**…`, components: [], embeds: [],
   });
