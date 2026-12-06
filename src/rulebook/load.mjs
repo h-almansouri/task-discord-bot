@@ -28,6 +28,22 @@ export function findTraveler(rulebook, name) {
   return hit ? { name: hit[0], ...hit[1] } : null;
 }
 
+/**
+ * A material by its key, or null — for naming it, not for its numbers.
+ *
+ * Thirty materials are asked for by two travelers, and ten of those at different
+ * quantities: Parchment is 10 a turn-in for Rumbagh and 20 for Svim. The name is
+ * the same wherever an item appears, but `perTurnIn` only means something
+ * alongside the traveler it was read from, and this returns whichever came first.
+ */
+export function findMaterial(rulebook, key) {
+  for (const traveler of Object.values(rulebook.travelers)) {
+    const material = traveler.materials.find((m) => m.key === key);
+    if (material) return material;
+  }
+  return null;
+}
+
 /** Group a traveler's materials by tag, tiers ascending within each group. */
 export function groupByTag(materials) {
   const groups = new Map();

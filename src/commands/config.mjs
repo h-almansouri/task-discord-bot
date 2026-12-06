@@ -6,9 +6,11 @@ import {
 } from 'discord.js';
 import {
   loadGuildConfig, updateGuildConfig, countContainers, setDefaultChannel, setTravelerChannel,
+  clearManualThresholds,
 } from '../config/store.mjs';
+import { findMaterial } from '../rulebook/load.mjs';
 import { runOnce, invalidate } from '../tracker/poll.mjs';
-import { inTierRange } from '../tracker/thresholds.mjs';
+import { inTierRange, unconfiguredMaterials } from '../tracker/thresholds.mjs';
 import { sanitizeHours } from '../reminder/rotation.mjs';
 import { currentRotation } from '../reminder/poll.mjs';
 
@@ -107,6 +109,8 @@ export function configCommands(rulebook) {
             .setDescription('Material name').setRequired(true).setAutocomplete(true))
           .addIntegerOption((o) => o.setName('amount')
             .setDescription('How many to keep').setRequired(true).setMinValue(0)))
+        .addSubcommand((s) => s.setName('thresholds-clear')
+          .setDescription('Reset every manual threshold — fall back to bands, turn-ins and defaults'))
         .addSubcommand((s) => s.setName('variable')
           .setDescription('Default target for materials asked for at varying amounts (Salt, combat drops)')
           .addIntegerOption((o) => o.setName('amount')
@@ -167,6 +171,7 @@ export function configCommands(rulebook) {
         const sub = interaction.options.getSubcommand();
         if (sub === 'turnins') return setTurnIns(interaction);
         if (sub === 'threshold') return setThreshold(interaction, rulebook);
+        if (sub === 'thresholds-clear') return clearThresholds(interaction, rulebook);
         if (sub === 'variable') return setVariableDefault(interaction, rulebook);
         if (sub === 'band') return setBand(interaction, rulebook);
         if (sub === 'bands-clear') return clearBands(interaction);
@@ -392,11 +397,7 @@ async function setThreshold(interaction, rulebook) {
   const key = interaction.options.getString('material');
   const amount = interaction.options.getInteger('amount');
 
-  let material = null;
-  for (const traveler of Object.values(rulebook.travelers)) {
-    material = traveler.materials.find((m) => m.key === key);
-    if (material) break;
-  }
+  const material = findMaterial(rulebook, key);
   if (!material) {
     await interaction.reply({
       content: `I don't recognise "${key}". Pick from the suggestions.`,
@@ -417,17 +418,87 @@ async function setThreshold(interaction, rulebook) {
   });
 }
 
+/** Discord rejects message content longer than this. */
+const CONTENT_LIMIT = 2000;
+
+async function clearThresholds(interaction, rulebook) {
+  const nothing = {
+    content: 'No manual thresholds are set, so there is nothing to reset.',
+    flags: MessageFlags.Ephemeral,
+  };
+
+  // Checked before writing, so that running this in a server which has never
+  // set anything up does not create a config file for it.
+  const before = await loadGuildConfig(interaction.guildId);
+  if (!Object.keys(before.absolute ?? {}).length) {
+    await interaction.reply(nothing);
+    return;
+  }
+
+  // Read inside the update rather than from `before`: two people can run this
+  // together, and each should be told only what their own call removed.
+  let cleared = [];
+  const config = await updateGuildConfig(interaction.guildId, (c) => {
+    const result = clearManualThresholds(c);
+    cleared = result.cleared;
+    return result.config;
+  });
+  if (!cleared.length) {
+    await interaction.reply(nothing);
+    return;
+  }
+  invalidate(interaction.guildId);
+
+  // A varying-quantity material has no turn-in maths to fall back on. If no
+  // default covers it either, the reset has left it with no target at all and
+  // the tracker stops watching it — say so now rather than let it go unnoticed.
+  const clearedKeys = new Set(cleared.map((c) => c.key));
+  const stranded = new Map();
+  for (const name of Object.keys(config.travelers ?? {})) {
+    const traveler = rulebook.travelers[name];
+    if (!traveler) continue;
+    for (const m of unconfiguredMaterials(config, name, traveler)) {
+      if (clearedKeys.has(m.key)) stranded.set(m.key, m.name);
+    }
+  }
+
+  const count = cleared.length;
+  let content = `Reset **${count}** manual threshold${count === 1 ? '' : 's'}. ` +
+    'Targets come from tier bands, turn-ins and the varying-quantity default again.';
+
+  if (stranded.size) {
+    const names = [...stranded.values()];
+    const shown = names.slice(0, 10).map((n) => `**${n}**`).join(', ');
+    content += `\n⚠️ Left without a target, so no longer tracked: ${shown}` +
+      (names.length > 10 ? ` and ${names.length - 10} more` : '') +
+      '. Varying-quantity materials need a number — `/config variable` sets one ' +
+      'for all of them, `/config threshold` for one.';
+  }
+
+  // The removed numbers were typed in one at a time, and this is the only
+  // record of them left. List as many as the message has room for.
+  const lines = cleared.map(({ key, amount }) => `${findMaterial(rulebook, key)?.name ?? key}: ${amount}`);
+  content += '\n\nRemoved, in case you want any back:';
+  const overflow = (hidden) => `\n…and ${hidden} more`;
+  let listed = 0;
+  for (const line of lines) {
+    const remaining = lines.length - listed - 1;
+    const reserve = remaining ? overflow(remaining).length : 0;
+    if (content.length + 1 + line.length + reserve > CONTENT_LIMIT) break;
+    content += `\n${line}`;
+    listed++;
+  }
+  if (listed < lines.length) content += overflow(lines.length - listed);
+
+  await interaction.reply({ content, flags: MessageFlags.Ephemeral });
+}
+
 async function showConfig(interaction, rulebook) {
   const c = await loadGuildConfig(interaction.guildId);
   const travelers = Object.entries(c.travelers ?? {});
 
-  const absolutes = Object.entries(c.absolute ?? {}).map(([key, amount]) => {
-    for (const t of Object.values(rulebook.travelers)) {
-      const m = t.materials.find((x) => x.key === key);
-      if (m) return `${m.name}: ${amount}`;
-    }
-    return `${key}: ${amount}`;
-  });
+  const absolutes = Object.entries(c.absolute ?? {})
+    .map(([key, amount]) => `${findMaterial(rulebook, key)?.name ?? key}: ${amount}`);
 
   const materialCount = travelers.reduce((n, [name, s]) => {
     const t = rulebook.travelers[name];

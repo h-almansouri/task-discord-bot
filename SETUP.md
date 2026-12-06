@@ -154,6 +154,7 @@ That way people can follow the travelers they care about and mute the rest.
 | `/storage list` / `/storage remove number:1` | manage tracked storage |
 | `/config turnins count:5 [traveler:…]` | how many turn-ins to keep stocked |
 | `/config threshold material:… amount:…` | absolute target for one material |
+| `/config thresholds-clear` | reset every per-material target at once |
 | `/config variable amount:… [traveler:…]` | one target for all varying-quantity materials |
 | `/config band tier_min:… tier_max:… turnins:… [traveler:…]` | turn-ins for a tier range |
 | `/config bands-clear [traveler:…]` | remove tier bands |
@@ -199,6 +200,14 @@ That covers every varying-quantity material — Ramparte's seven combat drops an
 Salt — and clears the prompts. Narrow it per traveler with
 `/config variable amount:5 traveler:Ramparte`, or override a single material with
 `/config threshold`, which always wins.
+
+**Want to start over on those per-material numbers?** `/config thresholds-clear` removes
+every one of them in a single step — the ones from `/config threshold` and the ones typed
+into the Svim and Ramparte prompts alike — and replies with the list it removed, in case
+you want any back. Tier bands, turn-ins and the varying-quantity defaults are untouched
+and take over again. Two things to expect: a tier you hid with a threshold of zero comes
+back, and a varying-quantity material with no default goes back to waiting for a number
+(the reply tells you which).
 
 **Want a heads-up before tasks reroll?** Travelers swap their task lists once a week, and
 the bot can ping a role ahead of it:

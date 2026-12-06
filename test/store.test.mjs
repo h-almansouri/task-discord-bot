@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   defaultConfig, setStorageContainers, findStorage, countContainers, setTravelerTiers,
-  setDefaultChannel, setTravelerChannel,
+  setDefaultChannel, setTravelerChannel, clearManualThresholds,
   loadGuildConfig, saveGuildConfig, updateGuildConfig, deleteGuildConfig,
 } from '../src/config/store.mjs';
 
@@ -93,6 +93,59 @@ test('setTravelerTiers leaves other travelers untouched', () => {
   };
   const after = setTravelerTiers(before, 'Alesi', [1, 5]);
   assert.deepEqual(after.travelers.Svim, { tiers: [1, 3], channelId: '9' });
+});
+
+// --- resetting manual thresholds -------------------------------------------
+
+const TUNED = {
+  ...defaultConfig(),
+  channelId: 'main',
+  travelers: { Svim: { tiers: [1, 3], excluded: ['Salt'] } },
+  turnIns: 8,
+  tierBands: [{ tiers: [1, 4], turnIns: 250 }],
+  variableDefault: 25,
+  overrides: { Ramparte: { variableDefault: 5, turnIns: 2 } },
+  absolute: { 'item:1110015': 500, 'item:grain1': 0 },
+};
+
+test('clearManualThresholds removes every per-material number', () => {
+  const { config } = clearManualThresholds(TUNED);
+  assert.deepEqual(config.absolute, {});
+});
+
+test('clearManualThresholds reports what it removed, zeroes included', () => {
+  // A threshold of 0 means "never flag this", so it is as real as any other
+  // and must not be dropped from the record for being falsy.
+  const { cleared } = clearManualThresholds(TUNED);
+  assert.deepEqual(cleared, [
+    { key: 'item:1110015', amount: 500 },
+    { key: 'item:grain1', amount: 0 },
+  ]);
+});
+
+test('clearManualThresholds leaves every other setting alone', () => {
+  // Bands, turn-ins and the varying defaults are rules, not per-material
+  // numbers. A reset that took them too would wipe the whole setup.
+  const { config } = clearManualThresholds(TUNED);
+  const { absolute: _before, ...restBefore } = TUNED;
+  const { absolute: _after, ...restAfter } = config;
+  assert.deepEqual(restAfter, restBefore);
+});
+
+test('clearManualThresholds does not modify the config it was given', () => {
+  const snapshot = structuredClone(TUNED);
+  clearManualThresholds(TUNED);
+  assert.deepEqual(TUNED, snapshot);
+});
+
+test('clearManualThresholds with nothing set clears nothing', () => {
+  const { config, cleared } = clearManualThresholds(defaultConfig());
+  assert.deepEqual(cleared, []);
+  assert.deepEqual(config, defaultConfig());
+
+  // An older config file may predate the field entirely.
+  const { absolute: _dropped, ...legacy } = defaultConfig();
+  assert.deepEqual(clearManualThresholds(legacy).cleared, []);
 });
 
 // --- channel moves ---------------------------------------------------------

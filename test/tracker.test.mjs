@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultConfig } from '../src/config/store.mjs';
+import { defaultConfig, clearManualThresholds } from '../src/config/store.mjs';
 import {
   resolveTarget, inTierRange, unconfiguredMaterials,
   isExcluded, watchedMaterials, familiesOf, bandFor,
@@ -139,6 +139,39 @@ test('the varying default feeds through to shortfalls', () => {
   assert.equal(row.target, 50);
   assert.equal(row.short, 30);
   assert.equal(r.travelers[0].unconfigured.length, 0);
+});
+
+test('resetting manual thresholds hands each material to the next rule down', () => {
+  const config = withTracked({}, {
+    turnIns: 5,
+    tierBands: [{ tiers: [2, 2], turnIns: 250 }],
+    variableDefault: 50,
+    absolute: { 'item:grain1': 42, 'item:grain2': 42, 'item:1110015': 500 },
+  });
+  const { config: reset } = clearManualThresholds(config);
+
+  const plain = resolveTarget(reset, 'Alesi', grain(1));
+  assert.equal(plain.target, 1000, 'a fixed material goes back to turn-in maths');
+  assert.equal(plain.basis, 'global');
+
+  const banded = resolveTarget(reset, 'Alesi', grain(2));
+  assert.equal(banded.target, 250 * 200, 'a band the threshold was hiding applies again');
+  assert.equal(banded.basis, 'band-global');
+
+  const varying = resolveTarget(reset, 'Svim', salt);
+  assert.equal(varying.target, 50, 'a varying material goes back to its default');
+  assert.equal(varying.basis, 'variable-global');
+});
+
+test('a reset with no varying default leaves those materials awaiting a threshold', () => {
+  // Nothing to fall back on, and a guess is still worse than saying so.
+  const config = withTracked({ Svim: { tiers: [1, 10] } }, { absolute: { 'item:1110015': 500 } });
+  assert.equal(unconfiguredMaterials(config, 'Svim', RULEBOOK.travelers.Svim).length, 0);
+
+  const { config: reset } = clearManualThresholds(config);
+  assert.deepEqual(
+    unconfiguredMaterials(reset, 'Svim', RULEBOOK.travelers.Svim).map((m) => m.name), ['Salt'],
+  );
 });
 
 test('tier range filters tiered materials', () => {

@@ -295,6 +295,28 @@ Exclusions are stored per traveler as family names, so ignoring a family for Rum
 leaves it watched for anyone else who wants it. They also suppress the
 awaiting-a-threshold warning: ignoring Salt stops Svim asking for a number for it.
 
+### Resetting per-material numbers
+
+`/config thresholds-clear` removes every per-material absolute at once — row 1 of both
+columns in the resolution table — and nothing else, so each material drops to the next
+rule down. Bands, turn-in counts and the varying-quantity defaults are rules rather than
+per-material numbers, and are left alone.
+
+Three consequences, all deliberate:
+
+- **A varying-quantity material with no default goes back to *awaiting a threshold*.** It
+  has no turn-in maths to fall back on. The reply names any material this happens to,
+  rather than leaving it to be noticed on the tracker.
+- **Single tiers hidden with a threshold of `0` reappear.** They are per-material numbers
+  like any other.
+- **There is no `traveler:` option.** Absolutes are keyed by item, not by traveler, and
+  30 items are asked for by two travelers *(verified 2026-12-06)*: Brico and Svim share
+  Cloth Tarp and Timber, and Rumbagh and Svim share Parchment — at 10 a turn-in for one
+  and 20 for the other. One number covers both, so "clear Rumbagh's" has no clean meaning.
+
+The reply lists every number it removed. They were typed in one at a time and nothing
+else records them, so that list is what makes a mistaken reset recoverable.
+
 ---
 
 ## 6. Configuration
