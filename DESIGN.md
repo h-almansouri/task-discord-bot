@@ -622,7 +622,7 @@ target and the first match wins; nobody can run that in their head, and "why is 
   traveler's, is 30 components.
 - **No state.** Everything a click needs is in the custom id of the thing clicked
   (`set|thr|Rumbagh|Plank|0`), and every screen is redrawn from the saved config. The
-  storage picker keeps a session in memory and so dies on every deploy ("that picker
+  storage picker keeps a session in memory and so dies on every restart ("that picker
   expired"); the panel cannot. It also means a panel can never act on a stale idea of
   what is saved — at worst it finds its traveler has gone, and says so.
 - **Forms take typed numbers and nothing else.** A form holds five fields, which is why

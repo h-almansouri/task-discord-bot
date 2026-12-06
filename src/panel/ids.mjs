@@ -3,9 +3,9 @@
  *
  * The panel keeps no state of its own. Everything a click needs is in the id of
  * the thing clicked, and every screen is redrawn from the saved config. That is
- * what lets a panel opened before a deploy keep working after it: the host
- * restarts the bot on every push, and anything held in memory would be gone —
- * which is exactly how the storage picker ends up saying "that picker expired".
+ * what lets a panel opened before a restart keep working after it: the bot has
+ * to be restarted to pick up every update, and anything held in memory is gone
+ * by then — which is how the storage picker ends up saying "that picker expired".
  */
 export const PREFIX = 'set';
 

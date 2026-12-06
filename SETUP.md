@@ -341,3 +341,43 @@ There's no free configuration of Render that works for this: the free tier lacks
 worker type and the persistent disk. The realistic alternatives are another host with a
 free always-on tier, a small VPS, or running it on a machine you leave on. `CONFIG_DIR`
 makes any of those a one-line change.
+
+---
+
+## Hosting it yourself
+
+Any machine that stays on will do — a small VPS, a free-tier cloud instance, a box in a
+cupboard. It needs Node 20 or newer, a clone of the repository, and the `.env` from step
+4. Start it with `node src/bot.mjs` under whatever keeps it running: a systemd service,
+pm2, a tmux session.
+
+The thing to know is that **nothing redeploys such a machine when the repository
+changes.** Pushing to GitHub updates GitHub, not the bot; until the machine pulls and the
+bot is restarted, it goes on running the code it was started with. A slash command
+registered before that happens appears in Discord and answers *"The application did not
+respond"*, because the bot that is running has never heard of it.
+
+### Updating it
+
+On the machine, in the bot's folder:
+
+```bash
+git pull
+node -e "import('./src/commands/dispatch.mjs').then(() => console.log('new code loads'))"
+```
+
+then restart the bot however you normally do. The second line loads everything the bot
+loads, without logging in, so a problem shows itself *before* the running bot is touched
+rather than after. Then, from wherever your `.env` is, `node scripts/register-commands.mjs`
+if a command was added or changed.
+
+Dependencies rarely change. If a pull does touch `package-lock.json`, stop the bot, run
+`npm ci --omit=dev`, and start it again — in that order, since `npm ci` rebuilds
+`node_modules` underneath anything still running from it.
+
+### Where the settings live
+
+Per-server settings are plain files in `config/` on that machine (or wherever `CONFIG_DIR`
+points), and nowhere else. The folder is gitignored, so a pull never touches it — and
+nothing backs it up, either. Copy it somewhere now and then. Losing it loses every server's
+storage picks, channels and thresholds, though nothing in the game.
