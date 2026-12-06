@@ -65,11 +65,13 @@ export async function searchClaims(query) {
  * wins outright; otherwise the caller disambiguates.
  */
 export async function resolveSource(query) {
-  const [players, claims] = await Promise.all([
-    searchPlayers(query).catch(() => []),
-    searchClaims(query).catch(() => []),
-  ]);
-  const all = [...players, ...claims];
+  const searches = await Promise.allSettled([searchPlayers(query), searchClaims(query)]);
+  // One search failing is survivable: the other may still have the answer. Both
+  // failing means bitjita could not be asked at all, and that has to be said —
+  // otherwise an outage reads as "nothing is called that", which sends people
+  // off to check their spelling.
+  if (searches.every((s) => s.status === 'rejected')) throw searches[0].reason;
+  const all = searches.flatMap((s) => (s.status === 'fulfilled' ? s.value : []));
   const wanted = String(query).trim().toLowerCase();
   const exact = all.filter((c) => c.name?.toLowerCase() === wanted);
   return { candidates: all, exact };
