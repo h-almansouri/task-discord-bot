@@ -279,6 +279,7 @@ A few things worth knowing:
 | `Unauthorized` / 401 | `DISCORD_TOKEN` is wrong or was reset. Copy it again from the Bot tab. |
 | `No rulebook at …` | run `npm run rulebook` first. |
 | `all relays failed` | both community relays were unreachable. They do have brief outages — wait a few minutes and retry. Nothing is wrong with your setup. |
+| `no database called … — has the game renamed it?` | the relays are up, but the game's databases have new names. Waiting will not help: it needs a one-line change to `databaseName` in `src/relay/client.mjs`. Each relay's `/health` page lists the current names. See DESIGN.md §3. |
 | Commands appear but nothing happens | the bot process isn't running. `npm start` must stay running; closing the terminal stops it. |
 
 Run `npm test` any time to check the data-handling layer without touching Discord.

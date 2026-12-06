@@ -72,8 +72,10 @@ Two sources, because they hold different things — not because one is better.
 
 ### Rulebook
 
-Tables: `traveler_task_desc` (321), `npc_desc` (7), `item_desc` (8,281), `cargo_desc` (636).
-The bitjita REST API does not expose these; only a relay does. *(verified)*
+Tables: `traveler_task_desc` (321), `npc_desc` (7), `item_desc` (8,645), `cargo_desc` (677),
+as of 2026-12-06. The two catalogues have grown since August (8,281 and 636 then); the
+tasks have not changed at all. The bitjita REST API does not expose these; only a relay
+does. *(verified)*
 
 This is static game data that changes on patches. We fetch it once, commit the result, and
 refresh deliberately.
@@ -92,8 +94,35 @@ Primary **relay.bitjita.com**, fallback **relay.bitcraftsync.app**:
 | Row encoding | positional arrays | named objects |
 
 Both carry identical content — all 321 shared tasks have matching `(item_id, quantity)`
-requirements. *(verified)* The rulebook is also **byte-identical across regions 7, 11, 12
-and 23**, so any region will do. *(verified)*
+requirements. *(verified)* The rulebook is also **identical across regions**, so any
+region will do. *(verified for regions 7, 11, 12 and 23 in August; again for 7 and 12,
+one from each relay, on 2026-12-06 — by when 11 and 23 no longer existed)*
+
+### The databases moved (November 2026)
+
+A region's database was called `bitcraft-live-N`. Between 2026-11-13 and 2026-11-14 both
+relays stopped serving that name — bitjita answering `404 no such database`,
+bitcraftsync `410 Gone` — and served `idc-N` in its place. Regions are now 7, 8, 9, 12,
+13, 14, 17, 18 and 19, plus an `idc-global` that has no reroll timer and is not what the
+bot wants. *(verified 2026-12-06 from both relays' `/health`)*
+
+What that changed, and what it did not:
+
+- **The rulebook is unchanged.** All 321 tasks and all 310 traveler materials — keys,
+  names, tiers, tags, quantities — are identical to the August copy; only the catalogue
+  around them grew. The committed `data/rulebook.json` was therefore left as it is.
+  Regenerating it reorders materials that tie on tag and tier, so a line diff of the file
+  shows thousands of changes where there are none: **compare by key, not by line.**
+- **Nothing else about the relays changed.** Same hosts, ports, schema endpoint,
+  subprotocol and row encodings. The decoder needed no change; one name did
+  (`databaseName` in `src/relay/client.mjs`).
+- **The reroll clock restarted** on a different day and time. See §9.
+- **Claims and players from before the move no longer exist.** See §4.21.
+- **Nothing noticed for three weeks.** The rulebook is only fetched by hand, and the
+  reminder's failed reads — 2,191 of them, one every fifteen minutes — went to a log.
+  The last ping went out on 2026-11-18. The error now says a database is *missing*
+  rather than reading like an outage, but it still only goes to the log: if this happens
+  again, the first sign will again be a reminder that does not arrive.
 
 ### Live stock
 
@@ -118,7 +147,7 @@ Discovered during the spike; several contradict widely-circulated advice.
    bitjita       [1805868417,[15,1,120],[[1200,1,[1,[]],[1,[]]]],...
    ```
    Supporting both needs a positional→named decoder driven by
-   `/v1/database/bitcraft-live-N/schema?version=9`, whose column order matches the array
+   `/v1/database/idc-N/schema?version=9`, whose column order matches the array
    order exactly. This is the same decoder needed for delta updates, should we ever want
    live relay data.
 3. **bitjita's two inventory endpoints disagree on field naming.** Claim responses use
@@ -208,6 +237,15 @@ Discovered during the spike; several contradict widely-circulated advice.
     than `GeneratedIcons/…` and 404s, and only three of six travelers have a portrait
     (found via `npc_desc.prefab_address`, not the display name). If icons are ever used,
     resolve and validate the URLs when building the rulebook rather than per render.
+21. **A claim that has ceased to exist still answers 200.** `/api/claims/{id}/inventories`
+    returns empty `buildings`, `items` and `cargos` for it, while `/api/claims/{id}` itself
+    says `404 Claim not found`. In the one response the tracker reads, a source that is
+    gone looks exactly like a claim with no buildings: each tracked container just
+    reports as not visible, and its stock as zero. After the game moved databases in
+    November 2026 (§3), all four claims checked that had been tracked before the move
+    were in this state, while one added since was intact — what you would expect if the
+    world was replaced rather than renamed. The only cure is to pick the storage again.
+    *(verified 2026-12-06)*
 
 ---
 
@@ -539,6 +577,13 @@ Successive readings were exactly **604,800s apart** — the weekly cadence — w
 16 digits it trips the per-row big-int quoting from §4 and so arrives as a *string*;
 convert with `BigInt`. (Contrary to an earlier claim here, today's values are still
 below `Number.MAX_SAFE_INTEGER` — the quoting is what makes them strings, not overflow.)
+
+The schedule belongs to the database, and moved with it (§3). Since November 2026 the
+reroll falls on **Wednesdays at about 15:09:53 UTC**, where it had been Thursdays at
+14:46, and `scheduled_id` has started over: in the 49,000s in August, 8 on 2026-12-06.
+Every region keeps a timer of its own, and they agree to within seconds — 15:09:47 in region
+7, 15:09:53 in region 12, 15:10:02 in region 19 *(verified 2026-12-06)* — so which
+region is read makes no difference to a ping measured in hours.
 
 Do **not** use `expirationTimestamp` from the per-player traveler-tasks endpoint for this.
 It is a stale per-player snapshot *(verified — see §4.9)*.

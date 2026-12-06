@@ -9,23 +9,48 @@
  */
 import { parseEnvelope, rowsFromSnapshot, columnsOf } from './decode.mjs';
 
+/**
+ * What a region's database is called on the relays.
+ *
+ * It was `bitcraft-live-N` until November 2026, when the game moved to new
+ * databases. Between the 13th and the 14th both relays dropped the old name
+ * outright — one answering 404 "no such database", the other 410 Gone — and
+ * served `idc-N` in its place. Nothing here noticed for three weeks: the
+ * rulebook is only fetched by hand, and the reroll reminder, which reads its
+ * clock through this file, failed into a log nobody was reading (DESIGN.md §3).
+ *
+ * Regions are 7, 8, 9, 12, 13, 14, 17, 18 and 19. There is also an
+ * `idc-global`, which has no reroll timer and is not what the bot wants.
+ */
+export const databaseName = (region) => `idc-${region}`;
+
 export const RELAYS = [
   {
     name: 'bitjita',
-    http: (region) => `https://relay.bitjita.com/v1/database/bitcraft-live-${region}`,
-    ws: (region) => `wss://relay.bitjita.com/v1/database/bitcraft-live-${region}`,
+    http: (region) => `https://relay.bitjita.com/v1/database/${databaseName(region)}`,
+    ws: (region) => `wss://relay.bitjita.com/v1/database/${databaseName(region)}`,
   },
   {
     name: 'bitcraftsync',
-    http: (region) => `https://relay.bitcraftsync.app:${3000 + region}/v1/database/bitcraft-live-${region}`,
-    ws: (region) => `wss://relay.bitcraftsync.app:${3000 + region}/v1/database/bitcraft-live-${region}`,
+    http: (region) => `https://relay.bitcraftsync.app:${3000 + region}/v1/database/${databaseName(region)}`,
+    ws: (region) => `wss://relay.bitcraftsync.app:${3000 + region}/v1/database/${databaseName(region)}`,
   },
 ];
 
 const SUBPROTOCOL = 'v1.json.spacetimedb';
 
 export async function fetchSchema(relay, region, { signal } = {}) {
-  const res = await fetch(`${relay.http(region)}/schema?version=9`, { signal });
+  const url = relay.http(region);
+  const res = await fetch(`${url}/schema?version=9`, { signal });
+  // A relay that is up but has never heard of the database is a different
+  // problem from a relay that is down: waiting it out will not help, and the
+  // error should say so rather than read like an outage.
+  if (res.status === 404 || res.status === 410) {
+    throw new Error(
+      `no database called ${url.split('/').pop()} on ${relay.name} (HTTP ${res.status}) — ` +
+      'has the game renamed it?',
+    );
+  }
   if (!res.ok) throw new Error(`schema ${res.status} from ${relay.name}`);
   return res.json();
 }
@@ -81,7 +106,10 @@ export function snapshot(relay, region, queries, { timeoutMs = 120_000 } = {}) {
  * Backs off on failure rather than on connect — hammering a relay with retries
  * is what degrades it for everyone.
  */
-export async function readTables(tableNames, { region = 12, relays = RELAYS, onLog = () => {} } = {}) {
+export async function readTables(
+  tableNames,
+  { region = 12, relays = RELAYS, onLog = () => {}, backoffMs = 2000 } = {},
+) {
   const queries = tableNames.map((t) => `SELECT * FROM ${t}`);
   const failures = [];
 
@@ -99,7 +127,7 @@ export async function readTables(tableNames, { region = 12, relays = RELAYS, onL
     } catch (err) {
       failures.push(`${relay.name}: ${err.message}`);
       onLog(`  ${relay.name} failed — ${err.message}`);
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, backoffMs));
     }
   }
   throw new Error(`all relays failed:\n  ${failures.join('\n  ')}`);
