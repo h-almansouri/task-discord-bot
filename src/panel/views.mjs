@@ -26,6 +26,7 @@ import { plural, withCommas, fitLines } from '../format.mjs';
 import { cid, EVERYONE } from './ids.mjs';
 import {
   clip, tierSpan, bandsLine, groupsOf, blocksOf, blockLabel, automaticTarget, explain, sharedWith,
+  tieredTravelers, sharedTiers, unreachedByDefaultBands,
 } from './text.mjs';
 
 /** A select menu holds at most this many options. */
@@ -183,6 +184,9 @@ export function homeView(config, rulebook, { note } = {}) {
       style: tracked.length ? ButtonStyle.Secondary : ButtonStyle.Primary,
       disabled: !untracked.length,
     }),
+    // Which tiers are watched is each traveler's own setting, and the obvious
+    // wish — "stop showing me T6 and up" — is the same wish for all of them.
+    button(cid('alltiers'), 'Tiers for all', { disabled: !tieredTravelers(config, rulebook).length }),
     button(cid('redraw'), 'Redraw tracker', { disabled: !tracked.length }),
   ));
 
@@ -197,10 +201,17 @@ export function addTravelersView(config, rulebook, { note } = {}) {
     .filter(([name]) => !tracked.has(name))
     .sort((a, b) => a[0].localeCompare(b[0]));
 
+  // A newcomer starts where the others are, when they all agree — someone who
+  // has narrowed everyone to T1–T5 does not want the next one arriving at T10.
+  const shared = sharedTiers(config, rulebook);
   const parts = [text(
     '## Add travelers\n' +
     (untracked.length
-      ? 'Pick who to keep stocked. Each starts at every tier — narrow that on its own page afterwards.'
+      ? 'Pick who to keep stocked. ' +
+        (shared
+          ? `Each starts at ${tierSpan(shared)}, like the travelers you already track`
+          : 'Each starts at every tier') +
+        ' — change that on its own page afterwards.'
       : 'Every traveler is already tracked.'),
   )];
 
@@ -281,14 +292,19 @@ export function travelerView(config, rulebook, name, { note } = {}) {
   const ownBands = bandsOf(config, name);
   if (hasTiers || ownBands.length) {
     const defaults = bandsLine(bandsOf(config));
-    parts.push(setting(
-      'Tier bands',
-      ownBands.length
-        ? `${clip(bandsLine(ownBands), BANDS_SUMMARY)} — its own` +
-          (hasTiers ? '' : `\n*These do nothing: none of ${name}'s materials have a tier.*`)
-        : defaults ? `${clip(defaults, BANDS_SUMMARY)} — the defaults` : '*none*',
-      button(cid('bands', name), 'Edit'),
-    ));
+    let value;
+    if (ownBands.length) {
+      value = `${clip(bandsLine(ownBands), BANDS_SUMMARY)} — its own` +
+        (hasTiers ? '' : `\n*These do nothing: none of ${name}'s materials have a tier.*`);
+    } else if (defaults && Number.isFinite(override.turnIns)) {
+      // Its own turn-in count is consulted before the default bands, so calling
+      // them "the defaults" here would describe bands that never apply to it.
+      value = `*The default bands (${clip(defaults, BANDS_SUMMARY)}) are not used: ` +
+        `${name}'s own turn-ins come first. Blank its turn-ins to use them.*`;
+    } else {
+      value = defaults ? `${clip(defaults, BANDS_SUMMARY)} — the defaults` : '*none*';
+    }
+    parts.push(setting('Tier bands', value, button(cid('bands', name), 'Edit')));
   }
 
   if (hasVarying) {
@@ -470,16 +486,32 @@ export function bandsView(config, rulebook, scope, { note } = {}) {
   const traveler = name ? rulebook.travelers[name] : null;
   const untieredOnly = Boolean(traveler) && !traveler.materials.some((m) => m.tier >= 1);
 
+  // A band reads as "the tiers I care about", and people set one expecting the
+  // other tiers to go away. It only ever changes how much to keep, so say where
+  // the setting that hides tiers lives.
   const about = name
     ? `Bands of ${name}'s own. A tier none of them covers uses ${name}'s own turn-in count ` +
-      'if it has one, and the default bands after that.'
+      'if it has one, and the default bands after that.\n' +
+      `A band changes how much to keep, not which tiers are watched — to stop watching tiers, change ${name}'s **Tiers**.`
     : 'A band keeps a set number of turn-ins for a range of tiers — 250 for T1–T4, say. ' +
-      'A tier no band covers uses the plain turn-in count.';
+      'A tier no band covers uses the plain turn-in count.\n' +
+      'A band changes how much to keep, not which tiers are watched — to stop watching tiers, ' +
+      'use **Tiers for all** on the first screen, or a traveler\'s own **Tiers**.';
+
+  // The default bands never reach a traveler with a turn-in count of its own.
+  // Said here because this is where someone adds a band and then wonders why
+  // nothing moved.
+  const unreached = name ? [] : unreachedByDefaultBands(config, rulebook);
+  const unreachedNames = unreached.map((n) => `**${n}**`).join(', ');
 
   // Ten nested bands overlap in forty-five pairs. Naming three makes the point;
   // naming all of them ran the screen past Discord's text limit.
   const overlaps = overlappingBands(bands);
   const warnings = [
+    unreached.length > 0 && (
+      `⚠️ ${bands.length ? 'These do not reach' : 'A band added here would not reach'} ${unreachedNames}: ` +
+      `${unreached.length === 1 ? 'it has' : 'each has'} a turn-in count of its own, and that is used ` +
+      'first. Blank **Turn-ins** on a traveler\'s page to put it back on the defaults.'),
     untieredOnly && `⚠️ None of ${name}'s materials have a tier, so bands do nothing for it.`,
     ...overlaps.slice(0, OVERLAPS_SHOWN).map(([first, second]) => (
       `⚠️ ${tierSpan(first.tiers)} and ${tierSpan(second.tiers)} overlap. Where two bands cover the ` +

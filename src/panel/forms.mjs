@@ -12,7 +12,7 @@ import { LabelBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } from 'di
 import { sanitizeHours } from '../reminder/rotation.mjs';
 import { withCommas } from '../format.mjs';
 import { cid, EVERYONE } from './ids.mjs';
-import { clip, groupsOf, blocksOf, blockLabel, automaticHint } from './text.mjs';
+import { clip, groupsOf, blocksOf, blockLabel, automaticHint, sharedTiers } from './text.mjs';
 
 /** Discord's limits on a form's title, a field's name and its help line. */
 const TITLE_LIMIT = 45;
@@ -49,6 +49,22 @@ export function tiersForm(config, name) {
   return form(cid('tiers', name), `${name} · tiers`, [
     { id: 'min', label: 'Lowest tier to watch', help: 'A whole number from 1 to 10', value: min, maxLength: 2 },
     { id: 'max', label: 'Highest tier to watch', help: 'A whole number from 1 to 10', value: max, maxLength: 2 },
+  ]);
+}
+
+/**
+ * One tier range for every traveler that has tiers. Pre-filled only when they
+ * already agree: a number that is right for some and wrong for others would
+ * read as "this is what is set".
+ */
+export function allTiersForm(config, rulebook) {
+  const shared = sharedTiers(config, rulebook);
+  const help = shared
+    ? 'A whole number from 1 to 10'
+    : '1 to 10 — travelers differ at the moment, so nothing is filled in';
+  return form(cid('alltiers'), 'Tiers for every traveler', [
+    { id: 'min', label: 'Lowest tier to watch', help, value: shared?.[0], maxLength: 2 },
+    { id: 'max', label: 'Highest tier to watch', help, value: shared?.[1], maxLength: 2 },
   ]);
 }
 

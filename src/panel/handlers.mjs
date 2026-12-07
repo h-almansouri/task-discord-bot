@@ -28,7 +28,9 @@ import { parseWhole, plural, withCommas, fitLines } from '../format.mjs';
 import { cid, parse, EVERYONE } from './ids.mjs';
 import * as views from './views.mjs';
 import * as forms from './forms.mjs';
-import { clip, tierSpan, bandsLine, groupsOf, blocksOf } from './text.mjs';
+import {
+  clip, tierSpan, bandsLine, groupsOf, blocksOf, tieredTravelers, sharedTiers,
+} from './text.mjs';
 
 /** Room for a list inside a note, leaving the screen beneath it its share of 4,000. */
 const NOTE_LIST_ROOM = 2200;
@@ -166,10 +168,13 @@ async function addTravelers(interaction, ctx) {
   let added = [];
   const config = await updateGuildConfig(interaction.guildId, (c) => {
     added = [];
+    // Where the travelers already tracked agree on a range, a newcomer starts
+    // there too; otherwise at every tier.
+    const start = sharedTiers(c, rulebook) ?? [1, 10];
     let next = c;
     for (const name of wanted) {
       if (next.travelers?.[name]) continue;
-      next = setTravelerTiers(next, name, [1, 10]);
+      next = setTravelerTiers(next, name, start);
       added.push(name);
     }
     return next;
@@ -203,24 +208,59 @@ async function askTiers(interaction, ctx, name) {
   await interaction.showModal(forms.tiersForm(config, name));
 }
 
-async function saveTiers(interaction, ctx, name) {
+/** The tier range typed into a form: `{ tiers }`, or `{ problem }` saying why not. */
+function typedTierRange(interaction) {
   const min = parseWhole(typed(interaction, 'min'));
   const max = parseWhole(typed(interaction, 'max'));
   const isTier = (n) => n !== null && n >= 1 && n <= 10;
 
   if (!isTier(min) || !isTier(max)) {
-    return travelerPage(interaction, ctx, name, '⚠️ Tiers are whole numbers from 1 to 10. Nothing was changed.');
+    return { problem: '⚠️ Tiers are whole numbers from 1 to 10. Nothing was changed.' };
   }
   if (min > max) {
-    return travelerPage(interaction, ctx, name, `⚠️ Tier range ${min}–${max} is backwards. Nothing was changed.`);
+    return { problem: `⚠️ Tier range ${min}–${max} is backwards. Nothing was changed.` };
   }
+  return { tiers: [min, max] };
+}
+
+async function saveTiers(interaction, ctx, name) {
+  const { tiers, problem } = typedTierRange(interaction);
+  if (problem) return travelerPage(interaction, ctx, name, problem);
 
   const config = await updateGuildConfig(
     interaction.guildId,
-    (c) => (c.travelers?.[name] ? setTravelerTiers(c, name, [min, max]) : c),
+    (c) => (c.travelers?.[name] ? setTravelerTiers(c, name, tiers) : c),
   );
   invalidate(interaction.guildId, name);
-  await travelerPage(interaction, ctx, name, `Now watching **${tierSpan([min, max])}**.`, config);
+  await travelerPage(interaction, ctx, name, `Now watching **${tierSpan(tiers)}**.`, config);
+}
+
+async function askAllTiers(interaction, ctx) {
+  const config = await loadGuildConfig(interaction.guildId);
+  if (!tieredTravelers(config, ctx.rulebook).length) {
+    return home(interaction, ctx, 'No tracked traveler has tiers to set.', config);
+  }
+  await interaction.showModal(forms.allTiersForm(config, ctx.rulebook));
+}
+
+/**
+ * One tier range for everyone who has tiers. Each traveler keeps a range of
+ * its own, and this simply sets them all — nothing is inherited, so changing
+ * one traveler afterwards works exactly as before.
+ */
+async function saveAllTiers(interaction, ctx) {
+  const { tiers, problem } = typedTierRange(interaction);
+  if (problem) return home(interaction, ctx, problem);
+
+  let changed = [];
+  const config = await updateGuildConfig(interaction.guildId, (c) => {
+    changed = tieredTravelers(c, ctx.rulebook);
+    return changed.reduce((next, name) => setTravelerTiers(next, name, tiers), c);
+  });
+  if (!changed.length) return home(interaction, ctx, 'No tracked traveler has tiers to set.', config);
+
+  invalidate(interaction.guildId);
+  await home(interaction, ctx, `Now watching **${tierSpan(tiers)}** for ${bold(changed)}.`, config);
 }
 
 async function saveFamilies(interaction, ctx, name) {
@@ -738,6 +778,7 @@ const onComponent = {
   trav: (i, ctx, name) => travelerPage(i, ctx, name),
   addpage: async (i, ctx) => show(i, views.addTravelersView(await loadGuildConfig(i.guildId), ctx.rulebook)),
   add: addTravelers,
+  alltiers: askAllTiers,
   redraw,
 
   tiers: askTiers,
@@ -781,6 +822,7 @@ const onComponent = {
 /** Submitted forms, by the same action that opened them. */
 const onModal = {
   tiers: saveTiers,
+  alltiers: saveAllTiers,
   turnins: saveTurnIns,
   vary: saveVarying,
   bandadd: saveBand,

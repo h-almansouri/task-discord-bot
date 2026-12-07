@@ -30,6 +30,38 @@ export function bandsLine(bands) {
   return bands.map((b) => `${tierSpan(b.tiers)}: ${withCommas(b.turnIns)}`).join(' · ');
 }
 
+/** Tracked travelers that have tiers at all — everyone but Ramparte, today. */
+export function tieredTravelers(config, rulebook) {
+  return Object.keys(config.travelers ?? {})
+    .filter((name) => rulebook.travelers?.[name]?.materials.some((m) => m.tier >= 1));
+}
+
+/**
+ * The tier range every tracked traveler with tiers shares, or null when they
+ * differ or there are none to compare.
+ */
+export function sharedTiers(config, rulebook) {
+  const ranges = tieredTravelers(config, rulebook).map((name) => config.travelers[name]?.tiers);
+  const [first] = ranges;
+  if (!Array.isArray(first) || first.length !== 2) return null;
+  const same = ranges.every((r) => Array.isArray(r) && r[0] === first[0] && r[1] === first[1]);
+  return same ? [...first] : null;
+}
+
+/**
+ * Travelers the default bands never reach.
+ *
+ * Anything set for one traveler is consulted before anything set for everyone
+ * (DESIGN.md §5), so a traveler with a turn-in count of its own uses that for
+ * every tier its own bands do not cover — and the default bands are never
+ * asked. On a real server all six travelers had such a count, the same number
+ * as the default, and two default bands sat there applying to nobody.
+ */
+export function unreachedByDefaultBands(config, rulebook) {
+  return tieredTravelers(config, rulebook)
+    .filter((name) => Number.isFinite(config.overrides?.[name]?.turnIns));
+}
+
 /**
  * A traveler's materials as the groups the panel edits thresholds in.
  *

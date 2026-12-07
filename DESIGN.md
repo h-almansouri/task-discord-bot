@@ -708,6 +708,22 @@ target and the first match wins; nobody can run that in their head, and "why is 
    maximum; the screen now spells out three pairs and counts the rest.
 5. **A bitjita outage read as "nothing is called that".** `resolveSource` swallowed both
    search failures. It now throws when both fail, and still tolerates one.
+6. **A traveler's own turn-in count hides the default bands, and the panel said
+   otherwise.** §5's order puts everything set for a traveler ahead of everything set
+   for everyone, so a traveler with turn-ins of its own never reaches the default bands.
+   The first real server to use the panel had all six travelers on "25 — its own" — the
+   same number as the default, set long ago with `/config turnins traveler:` — and two
+   default bands that therefore applied to nobody, while each traveler's page listed
+   them as "the defaults". The page now says they are not used and why, and the default
+   bands screen names the travelers it does not reach. *(found 2026-12-06, from the
+   first day of use)*
+7. **A band reads as "the tiers I care about".** The same server set a band expecting the
+   other tiers to disappear. A band only ever changes how much to keep; which tiers are
+   watched is each traveler's range. The bands screens now say so, and **Tiers for all**
+   on the first screen sets that range for every traveler at once. It is a bulk setter,
+   not an inherited default: every traveler already carries a saved range, so a default
+   they inherited from would have changed nothing for the travelers people already have.
+   A traveler added later starts at the range the others share, if they share one.
 
 ### What was and was not verified
 

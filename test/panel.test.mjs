@@ -302,6 +302,74 @@ test('a tier range that makes no sense changes nothing and says why', async (t) 
   }
 });
 
+test('one tier range can be set for every traveler at once', async (t) => {
+  // "Stop showing me T6 and up" is the same wish for all of them, and used to
+  // mean opening each traveler in turn.
+  const w = await opened(t);
+  const { panel } = w;
+  await panel.click('set|alltiers');
+  assert.equal(panel.form.title, 'Tiers for every traveler');
+  // Rumbagh is on T1–T7 and Svim on T1–T10: no one number would be true of both.
+  assert.deepEqual(panel.form.components.map((l) => l.component.value), [undefined, undefined]);
+  assert.match(panel.form.components[0].description, /travelers differ at the moment/);
+
+  await panel.submit({ min: '1', max: '5' });
+  const after = (await saved(w)).travelers;
+  assert.deepEqual(after.Rumbagh, { tiers: [1, 5], channelId: IDS.other }, 'its own channel must survive');
+  assert.deepEqual(after.Svim, { tiers: [1, 5], excluded: ['Salt'] }, 'its ignored family must survive');
+  assert.deepEqual(after.Ramparte, { tiers: [1, 10] }, 'Ramparte has no tiers and is left alone');
+  assert.equal(panel.title, 'Supply tracker settings');
+  assert.match(panel.text, /^Now watching \*\*T1–T5\*\* for \*\*Rumbagh\*\*, \*\*Svim\*\*\./);
+  assert.match(panel.find('set|open').options[0].description, /^T1–T5 · /);
+
+  // Now that they agree, the form opens on what is set.
+  await panel.click('set|alltiers');
+  assert.deepEqual(panel.form.components.map((l) => l.component.value), ['1', '5']);
+  assert.equal(panel.form.components[0].description, 'A whole number from 1 to 10');
+});
+
+test('a tier range for everyone that makes no sense changes nothing', async (t) => {
+  const w = await opened(t);
+  const { panel } = w;
+  for (const [min, max, why] of [
+    ['6', '2', /Tier range 6–2 is backwards/],
+    ['0', '5', /whole numbers from 1 to 10/],
+    ['1', '12', /whole numbers from 1 to 10/],
+    ['a', '5', /whole numbers from 1 to 10/],
+  ]) {
+    await panel.click('set|alltiers');
+    await panel.submit({ min, max });
+    assert.match(panel.text, why, `${min}–${max}`);
+    assert.deepEqual((await saved(w)).travelers, LIVED_IN.travelers, `${min}–${max} was saved`);
+  }
+});
+
+test('with nobody who has tiers, there is no range to set for all', async (t) => {
+  const { panel } = await opened(t, { travelers: { Ramparte: { tiers: [1, 10] } } });
+  assert.equal(panel.find('set|alltiers').disabled, true);
+});
+
+test('a traveler added later starts at the range the others share', async (t) => {
+  // Someone who has narrowed everyone to T1–T5 does not want the next one arriving at T10.
+  const w = await opened(t, {
+    travelers: { Alesi: { tiers: [1, 5] }, Brico: { tiers: [1, 5] }, Ramparte: { tiers: [1, 10] } },
+  });
+  const { panel } = w;
+  await panel.click('set|addpage');
+  assert.match(panel.text, /Each starts at T1–T5, like the travelers you already track/);
+  await panel.choose('set|add', ['Svim']);
+  assert.deepEqual((await saved(w)).travelers.Svim, { tiers: [1, 5] });
+});
+
+test('where the others differ, a traveler added later starts at every tier', async (t) => {
+  const w = await opened(t);
+  const { panel } = w;
+  await panel.click('set|addpage');
+  assert.match(panel.text, /Each starts at every tier/);
+  await panel.choose('set|add', ['Alesi']);
+  assert.deepEqual((await saved(w)).travelers.Alesi, { tiers: [1, 10] });
+});
+
 test('a traveler with no tiers is not offered a tier range', async (t) => {
   // All fifteen of Ramparte's materials are untiered and always included.
   const { panel } = await opened(t);
@@ -529,6 +597,91 @@ test('a traveler\'s own bands sit apart from the defaults, and overlaps are call
 
   await panel.click('set|trav|Svim');
   assert.match(panel.text, /\*\*Tier bands\*\*\nT1–T4: 2 · T3–T6: 9 — its own/);
+});
+
+test('default bands that a traveler\'s own turn-ins override are not shown as in use', async (t) => {
+  // Anything set for one traveler is consulted before anything set for
+  // everyone, so a traveler with turn-ins of its own never reaches the default
+  // bands. Its page used to list them as "the defaults" all the same.
+  const w = await opened(t);
+  const { panel } = w;
+  await panel.choose('set|open', 'Rumbagh');
+  assert.match(panel.text, /\*\*Turn-ins\*\*\n8 — its own/);
+  assert.match(
+    panel.text,
+    /\*\*Tier bands\*\*\n\*The default bands \(T1–T4: 250 · T5–T10: 500\) are not used: Rumbagh's own turn-ins come first\. Blank its turn-ins to use them\.\*/,
+  );
+  assert.doesNotMatch(panel.text, /— the defaults/);
+
+  // Hand the turn-ins back, as the page suggests, and the bands apply after all.
+  await panel.click('set|turnins|Rumbagh');
+  await panel.submit({ count: '' });
+  assert.match(panel.text, /\*\*Tier bands\*\*\nT1–T4: 250 · T5–T10: 500 — the defaults/);
+  await panel.choose('set|famopen|Rumbagh', 'Plank');
+  assert.match(panel.text, /\*\*T1\*\* Rough Plank — \*\*5,000\*\* · band T1–T4 · 250 turn-ins × 20/);
+});
+
+test('the default bands screen names the travelers its bands do not reach', async (t) => {
+  const { panel } = await opened(t);
+  await panel.click('set|defaults');
+  await panel.click('set|bands|*');
+  assert.match(
+    panel.text,
+    /⚠️ These do not reach \*\*Rumbagh\*\*: it has a turn-in count of its own, and that is used first\. Blank \*\*Turn-ins\*\* on a traveler's page/,
+  );
+  assert.doesNotMatch(panel.text, /do not reach [^:]*Svim/, 'Svim has no turn-ins of its own and does use them');
+
+  // The warning is about the default bands, so it has no place on a traveler's
+  // own bands screen: bands set there do apply to that traveler.
+  await panel.click('set|defaults');
+  await panel.click('set|home');
+  await panel.choose('set|open', 'Rumbagh');
+  await panel.click('set|bands|Rumbagh');
+  assert.equal(panel.title, 'Tier bands — Rumbagh');
+  assert.doesNotMatch(panel.text, /not reach/);
+});
+
+test('a server where every traveler has its own turn-ins is told its bands reach nobody', async (t) => {
+  // The live case this was written for: six travelers each on "25 — its own",
+  // the same number as the default, and two default bands applying to none of them.
+  const names = ['Alesi', 'Brico', 'Heimlich', 'Rumbagh', 'Svim', 'Ramparte'];
+  const { panel } = await opened(t, {
+    travelers: Object.fromEntries(names.map((n) => [n, { tiers: [1, 6] }])),
+    turnIns: 25,
+    tierBands: [{ tiers: [1, 7], turnIns: 100 }, { tiers: [1, 6], turnIns: 25 }],
+    overrides: Object.fromEntries(names.map((n) => [n, { turnIns: 25 }])),
+  });
+  await panel.click('set|defaults');
+  await panel.click('set|bands|*');
+  assert.match(
+    panel.text,
+    /⚠️ These do not reach \*\*Alesi\*\*, \*\*Brico\*\*, \*\*Heimlich\*\*, \*\*Rumbagh\*\*, \*\*Svim\*\*: each has a turn-in count of its own/,
+  );
+  assert.doesNotMatch(panel.text, /do not reach [^:]*Ramparte/, 'Ramparte has no tiers for a band to apply to');
+  // And the two bands it does have overlap, which the same screen says.
+  assert.match(panel.text, /⚠️ T1–T7 and T1–T6 overlap\..*so T1–T7 does\./);
+});
+
+test('before any band exists, the screen already says one would not reach everyone', async (t) => {
+  const { panel } = await opened(t, { travelers: { Alesi: { tiers: [1, 10] } }, overrides: { Alesi: { turnIns: 9 } } });
+  await panel.click('set|defaults');
+  await panel.click('set|bands|*');
+  assert.match(panel.text, /⚠️ A band added here would not reach \*\*Alesi\*\*: it has a turn-in count of its own/);
+});
+
+test('the bands screens say that a band does not hide tiers, and what does', async (t) => {
+  // A band reads as "the tiers I care about", and gets set in the hope the rest go away.
+  const { panel } = await opened(t);
+  await panel.click('set|defaults');
+  await panel.click('set|bands|*');
+  assert.match(panel.text, /A band changes how much to keep, not which tiers are watched/);
+  assert.match(panel.text, /use \*\*Tiers for all\*\* on the first screen, or a traveler's own \*\*Tiers\*\*/);
+
+  await panel.click('set|defaults');
+  await panel.click('set|home');
+  await panel.choose('set|open', 'Svim');
+  await panel.click('set|bands|Svim');
+  assert.match(panel.text, /to stop watching tiers, change Svim's \*\*Tiers\*\*/);
 });
 
 test('bands on a traveler with no tiers are shown for what they are: doing nothing', async (t) => {

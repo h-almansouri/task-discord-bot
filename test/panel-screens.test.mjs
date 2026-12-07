@@ -13,6 +13,7 @@ import { cid, parse, PREFIX, EVERYONE, ID_LIMIT } from '../src/panel/ids.mjs';
 import {
   UNTIERED, clip, tierSpan, bandsLine, groupsOf, blocksOf, blockLabel,
   automaticTarget, automaticHint, explain, sharedWith,
+  tieredTravelers, sharedTiers, unreachedByDefaultBands,
 } from '../src/panel/text.mjs';
 import * as views from '../src/panel/views.mjs';
 import * as forms from '../src/panel/forms.mjs';
@@ -238,6 +239,60 @@ test('sharedWith names the other travelers who ask for the same items', () => {
   assert.deepEqual(sharedWith(rulebook, 'Rumbagh', of('Rumbagh', 'Plank')), []);
 });
 
+// --- tiers and bands across travelers --------------------------------------
+
+test('tieredTravelers is the tracked travelers that have tiers at all', () => {
+  const config = { ...defaultConfig(), travelers: { Alesi: {}, Ramparte: {}, Retired: {} } };
+  // Ramparte's fifteen materials are all untiered; "Retired" is not in the rulebook.
+  assert.deepEqual(tieredTravelers(config, rulebook), ['Alesi']);
+  assert.deepEqual(tieredTravelers(defaultConfig(), rulebook), []);
+});
+
+test('sharedTiers is the range every tiered traveler agrees on, or nothing', () => {
+  const tracked = (travelers) => ({ ...defaultConfig(), travelers });
+  assert.deepEqual(sharedTiers(tracked({ Alesi: { tiers: [1, 5] }, Brico: { tiers: [1, 5] } }), rulebook), [1, 5]);
+  assert.equal(sharedTiers(tracked({ Alesi: { tiers: [1, 5] }, Brico: { tiers: [1, 6] } }), rulebook), null);
+  // Ramparte has no tiers, so whatever range it carries does not count.
+  assert.deepEqual(sharedTiers(tracked({ Alesi: { tiers: [2, 4] }, Ramparte: { tiers: [1, 10] } }), rulebook), [2, 4]);
+  assert.equal(sharedTiers(tracked({ Ramparte: { tiers: [1, 10] } }), rulebook), null, 'nobody with tiers, nothing shared');
+  assert.equal(sharedTiers(tracked({ Alesi: {} }), rulebook), null, 'a traveler with no range saved shares none');
+  assert.equal(sharedTiers(defaultConfig(), rulebook), null);
+
+  const config = tracked({ Alesi: { tiers: [1, 5] } });
+  sharedTiers(config, rulebook).push(99);
+  assert.deepEqual(config.travelers.Alesi.tiers, [1, 5], 'the answer is a copy, not the saved range itself');
+});
+
+test('unreachedByDefaultBands is every tiered traveler with turn-ins of its own', () => {
+  const config = {
+    ...defaultConfig(),
+    travelers: { Alesi: {}, Brico: {}, Svim: {}, Ramparte: {} },
+    overrides: {
+      Alesi: { turnIns: 25 },                                     // own turn-ins: default bands never asked
+      Brico: { tierBands: [{ tiers: [1, 2], turnIns: 9 }] },      // own bands only: other tiers still reach the defaults
+      Ramparte: { turnIns: 25 },                                  // no tiers, so bands are beside the point
+      Heimlich: { turnIns: 25 },                                  // not tracked
+    },
+  };
+  assert.deepEqual(unreachedByDefaultBands(config, rulebook), ['Alesi']);
+});
+
+test('what unreachedByDefaultBands says is what resolveTarget does', () => {
+  // The warning exists to explain the resolution order, so it must agree with it.
+  const config = {
+    ...defaultConfig(),
+    travelers: { Alesi: { tiers: [1, 10] }, Brico: { tiers: [1, 10] } },
+    tierBands: [{ tiers: [1, 10], turnIns: 777 }],
+    overrides: { Alesi: { turnIns: 25 } },
+  };
+  const unreached = new Set(unreachedByDefaultBands(config, rulebook));
+  for (const name of ['Alesi', 'Brico']) {
+    const usesDefaultBand = rulebook.travelers[name].materials
+      .some((m) => resolveTarget(config, name, m).basis === 'band-global');
+    assert.equal(usesDefaultBand, !unreached.has(name), `${name}: the warning and the maths disagree`);
+  }
+});
+
 // --- helpers the panel shares with the commands ----------------------------
 
 test('strandedAmong finds only watched materials among those just cleared', () => {
@@ -363,6 +418,7 @@ test('every form stays inside Discord\'s limits, whatever is saved', () => {
       built++;
     };
     check('default turn-ins', forms.turnInsForm(config, EVERYONE));
+    check('tiers for all', forms.allTiersForm(config, rulebook));
     check('default varying', forms.varyingForm(config, EVERYONE));
     check('band', forms.bandForm(EVERYONE));
     check('hours', forms.hoursForm(config));

@@ -244,8 +244,20 @@ posts but notifies nobody. The command warns you if that's the case.
 | **Channel and reminder** | the default channel, and the reroll reminder's role, timing and channel |
 | **a traveler** (the menu) | its tiers, its channel, its own turn-ins and bands, which families are watched, and its thresholds |
 | **Add travelers** | track more of them — pick several at once |
+| **Tiers for all** | which tiers every traveler watches, set in one go |
 
 A few things worth knowing:
+
+- **A band changes how much to keep, not which tiers are watched.** Setting a band for
+  T1–T5 does not make T6 and up go away — those tiers just fall back to the plain turn-in
+  count. To stop watching them, use **Tiers for all** on the first screen (or one
+  traveler's own **Tiers**). A traveler added afterwards starts at the same range, when
+  the others all agree on one.
+- **A traveler's own turn-ins come before the default bands.** Anything set for one
+  traveler is used before anything set for everyone, so a traveler showing "25 — its own"
+  never reaches the default bands at all, even when 25 is also the default. The default
+  bands screen names the travelers it is not reaching; blank **Turn-ins** on a traveler's
+  page to put it back on the defaults.
 
 - **A traveler's page says where each setting comes from** — "its own" or "the default".
   Leaving a field blank hands that setting back to the default, which the individual
